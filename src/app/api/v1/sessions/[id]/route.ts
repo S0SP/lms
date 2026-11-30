@@ -1,6 +1,10 @@
 import { type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { requireAuth, apiSuccess, apiError } from '@/lib/api';
+import { canAccessSession } from '@/lib/authz';
+import { db } from '@/lib/drizzle';
+import { parentProfiles } from '@/db/schema';
+import { eq } from 'drizzle-orm';
 import { sessionService } from '@/services/sessionService';
 
 type Params = { params: Promise<{ id: string }> };
@@ -18,13 +22,24 @@ export async function GET(req: NextRequest, { params }: Params) {
 
   if (!sess) return apiError('Session not found', 404);
 
-  // RBAC: educators can only view their own sessions
-  if (role === 'educator' && sess.educatorId !== userId) {
+  const allowed = await canAccessSession(userId, role, id);
+  if (!allowed) {
     return apiError('Forbidden', 403);
   }
 
-  // Get attendees
-  const attendees = await sessionService.getSessionAttendees(id);
+  // Get attendees (filter PII for learner/parent callers)
+  const allAttendees = await sessionService.getSessionAttendees(id);
+  let attendees = allAttendees;
+  if (role === 'learner') {
+    attendees = allAttendees.filter((a) => a.id === userId);
+  } else if (role === 'parent') {
+    const children = await db
+      .select({ learnerId: parentProfiles.learnerId })
+      .from(parentProfiles)
+      .where(eq(parentProfiles.userId, userId));
+    const childIds = new Set(children.map((c) => c.learnerId));
+    attendees = allAttendees.filter((a) => a.id !== null && childIds.has(a.id));
+  }
 
   // Get feedback (educators and admins only)
   let feedback = null;

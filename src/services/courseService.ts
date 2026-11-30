@@ -2,7 +2,7 @@ import { courseRepository, CourseQueryFilters } from '@/repositories/courseRepos
 import { z } from 'zod';
 import { createCourseSchema } from '@/validators/courseValidator';
 import { db } from '@/lib/drizzle';
-import { orgs } from '@/db/schema';
+import { courses, orgs } from '@/db/schema';
 
 /**
  * Resolves the tenant for a write. Falls back to the first org, auto-provisioning
@@ -47,7 +47,7 @@ export const courseService = {
     );
   },
 
-  async updateCourse(id: string, data: any) {
+  async updateCourse(id: string, data: Partial<typeof courses.$inferInsert>) {
     return await courseRepository.update(id, data);
   },
 

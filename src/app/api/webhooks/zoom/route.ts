@@ -18,6 +18,11 @@ export async function POST(req: NextRequest) {
     process.env.ZOOM_WEBHOOK_SECRET_TOKEN ||
     '';
 
+  if (!webhookSecret) {
+    console.error('[Zoom Webhook] ZOOM_WEBHOOK_SECRET is not configured');
+    return apiError('Zoom webhook secret is not configured', 503);
+  }
+
   let payload: any;
   try {
     payload = JSON.parse(rawBody);
@@ -32,9 +37,8 @@ export async function POST(req: NextRequest) {
   // Must return HTTP 200 with encryptedToken within 3 seconds.
   if (event === 'endpoint.url_validation') {
     const plainToken = payload?.payload?.plainToken || '';
-    const secret = webhookSecret || 'plain_secret';
     const hash = crypto
-      .createHmac('sha256', secret)
+      .createHmac('sha256', webhookSecret)
       .update(plainToken)
       .digest('hex');
 
@@ -45,20 +49,27 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  // ─── 2. HMAC-SHA256 signature verification for events ─────────────────────
-  if (webhookSecret) {
-    const message = `v0:${timestamp}:${rawBody}`;
-    const expected = `v0=${crypto
-      .createHmac('sha256', webhookSecret)
-      .update(message)
-      .digest('hex')}`;
+  // ─── 2. HMAC-SHA256 signature & replay verification for events ────────────
+  const tsNum = Number(timestamp);
+  if (!timestamp || !Number.isFinite(tsNum)) {
+    return apiError('Missing or invalid Zoom request timestamp', 401);
+  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (Math.abs(nowSec - tsNum) > 300) {
+    return apiError('Zoom webhook timestamp outside allowed 5-minute window', 401);
+  }
 
-    if (expected !== signature) {
-      console.warn('[Zoom Webhook] Signature verification failed. Check ZOOM_WEBHOOK_SECRET / ZOOM_WEBHOOK_SECRET_TOKEN.');
-      return apiError('Invalid Zoom webhook signature', 401);
-    }
-  } else {
-    console.warn('[Zoom Webhook] ZOOM_WEBHOOK_SECRET not configured, running in local/test mode');
+  const message = `v0:${timestamp}:${rawBody}`;
+  const expected = `v0=${crypto
+    .createHmac('sha256', webhookSecret)
+    .update(message)
+    .digest('hex')}`;
+
+  const sigBuf = Buffer.from(signature, 'utf8');
+  const expBuf = Buffer.from(expected, 'utf8');
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    console.warn('[Zoom Webhook] Signature verification failed. Check ZOOM_WEBHOOK_SECRET / ZOOM_WEBHOOK_SECRET_TOKEN.');
+    return apiError('Invalid Zoom webhook signature', 401);
   }
 
   // ─── 3. Participant joined/left events ────────────────────────────────────
@@ -141,66 +152,99 @@ export async function POST(req: NextRequest) {
       const totalMinutes = Math.round(totalSec / 60);
       const hasMetThreshold = totalMinutes >= minThresholdMinutes;
 
-      // 3. Update session attendee record with attendance result
-      await db
-        .update(sessionAttendees)
-        .set({
-          attended: hasMetThreshold,
-          durationMinutes: totalMinutes,
-          attendedAt: hasMetThreshold ? new Date() : null,
-        })
-        .where(
-          and(
-            eq(sessionAttendees.sessionId, lmsSession.id),
-            eq(sessionAttendees.learnerId, matchedUser.id)
+      // 3. Update session attendee record & deduct credits atomically on false -> true transition
+      await db.transaction(async (tx) => {
+        const [prevAttendee] = await tx
+          .select({ id: sessionAttendees.id, attended: sessionAttendees.attended })
+          .from(sessionAttendees)
+          .where(
+            and(
+              eq(sessionAttendees.sessionId, lmsSession.id),
+              eq(sessionAttendees.learnerId, matchedUser.id)
+            )
           )
-        );
+          .limit(1);
 
-      console.log(
-        `[Zoom Webhook] Learner ${matchedUser.id} accumulated ${totalMinutes}m in session ${lmsSession.id}. Policy threshold: ${minThresholdMinutes}m -> Attended: ${hasMetThreshold}`
-      );
+        if (!prevAttendee) return;
 
-      // 4. If learner attended and course is credit-based, deduct dynamic credits setup by Admin
-      if (hasMetThreshold && lmsSession.courseId) {
-        // Read the credit deduction configured by the Admin for this session/student (default: 1.0)
-        const creditsToDeduct =
-          lmsSession.creditsConsumed !== null && lmsSession.creditsConsumed !== undefined
-            ? Math.max(0, Number(lmsSession.creditsConsumed))
-            : 1.0;
-
-        if (creditsToDeduct > 0) {
-          await db
-            .update(credits)
+        let transitionedToAttended = false;
+        if (hasMetThreshold) {
+          const transitioned = await tx
+            .update(sessionAttendees)
             .set({
-              consumed: sql`consumed + ${creditsToDeduct}`,
-              updatedAt: new Date(),
+              attended: true,
+              durationMinutes: totalMinutes,
+              attendedAt: new Date(),
             })
             .where(
               and(
-                eq(credits.courseId, lmsSession.courseId),
-                eq(credits.learnerId, matchedUser.id)
-              )
-            );
-
-          // Fetch updated balance for immutable ledger
-          const [updatedCredit] = await db
-            .select({ total: credits.total, consumed: credits.consumed })
-            .from(credits)
-            .where(
-              and(
-                eq(credits.courseId, lmsSession.courseId),
-                eq(credits.learnerId, matchedUser.id)
+                eq(sessionAttendees.id, prevAttendee.id),
+                eq(sessionAttendees.attended, false)
               )
             )
-            .limit(1);
+            .returning({ id: sessionAttendees.id });
 
-          const balanceAfter = updatedCredit
-            ? Number(updatedCredit.total) - Number(updatedCredit.consumed)
-            : 0;
+          transitionedToAttended = transitioned.length > 0;
 
-          await db
-            .insert(creditLedger)
-            .values({
+          if (!transitionedToAttended) {
+            await tx
+              .update(sessionAttendees)
+              .set({ durationMinutes: totalMinutes })
+              .where(eq(sessionAttendees.id, prevAttendee.id));
+          }
+        } else if (!prevAttendee.attended) {
+          await tx
+            .update(sessionAttendees)
+            .set({
+              attended: false,
+              durationMinutes: totalMinutes,
+              attendedAt: null,
+            })
+            .where(eq(sessionAttendees.id, prevAttendee.id));
+        }
+
+        console.log(
+          `[Zoom Webhook] Learner ${matchedUser.id} accumulated ${totalMinutes}m in session ${lmsSession.id}. Policy threshold: ${minThresholdMinutes}m -> Attended: ${hasMetThreshold}`
+        );
+
+        // 4. Only deduct credits on false -> true transition
+        if (transitionedToAttended && lmsSession.courseId) {
+          const creditsToDeduct =
+            lmsSession.creditsConsumed !== null && lmsSession.creditsConsumed !== undefined
+              ? Math.max(0, Number(lmsSession.creditsConsumed))
+              : 1.0;
+
+          if (creditsToDeduct > 0) {
+            await tx
+              .update(credits)
+              .set({
+                consumed: sql`consumed + ${creditsToDeduct}`,
+                updatedAt: new Date(),
+              })
+              .where(
+                and(
+                  eq(credits.courseId, lmsSession.courseId),
+                  eq(credits.learnerId, matchedUser.id)
+                )
+              );
+
+            // Fetch updated balance for immutable ledger
+            const [updatedCredit] = await tx
+              .select({ total: credits.total, consumed: credits.consumed })
+              .from(credits)
+              .where(
+                and(
+                  eq(credits.courseId, lmsSession.courseId),
+                  eq(credits.learnerId, matchedUser.id)
+                )
+              )
+              .limit(1);
+
+            const balanceAfter = updatedCredit
+              ? Number(updatedCredit.total) - Number(updatedCredit.consumed)
+              : 0;
+
+            await tx.insert(creditLedger).values({
               courseId: lmsSession.courseId,
               learnerId: matchedUser.id,
               delta: String(-creditsToDeduct),
@@ -208,16 +252,14 @@ export async function POST(req: NextRequest) {
               note: `Auto-deducted ${creditsToDeduct} credit(s) configured by Admin for Zoom session attendance`,
               source: 'session',
               sessionId: lmsSession.id,
-            })
-            .catch((err) =>
-              console.error('[Zoom Webhook] Failed to insert creditLedger entry:', err)
-            );
+            });
 
-          console.log(
-            `[Zoom Webhook] Successfully deducted ${creditsToDeduct} credit(s) for learner ${matchedUser.id} in course ${lmsSession.courseId} (balance after: ${balanceAfter})`
-          );
+            console.log(
+              `[Zoom Webhook] Successfully deducted ${creditsToDeduct} credit(s) for learner ${matchedUser.id} in course ${lmsSession.courseId} (balance after: ${balanceAfter})`
+            );
+          }
         }
-      }
+      });
     }
   }
 
@@ -269,66 +311,75 @@ export async function POST(req: NextRequest) {
         const totalMinutes = Math.round(totalSec / 60);
         const hasMetThreshold = totalMinutes >= minThresholdMinutes;
 
-        await db
-          .update(sessionAttendees)
-          .set({
-            attended: hasMetThreshold,
-            durationMinutes: totalMinutes,
-            attendedAt: hasMetThreshold ? new Date() : null,
-          })
-          .where(eq(sessionAttendees.id, attendee.id));
-
-        if (hasMetThreshold && !attendee.attended && lmsSession.courseId) {
-          const creditsToDeduct =
-            lmsSession.creditsConsumed !== null && lmsSession.creditsConsumed !== undefined
-              ? Math.max(0, Number(lmsSession.creditsConsumed))
-              : 1.0;
-
-          if (creditsToDeduct > 0) {
-            await db
-              .update(credits)
+        await db.transaction(async (tx) => {
+          if (hasMetThreshold) {
+            const updatedAttendees = await tx
+              .update(sessionAttendees)
               .set({
-                consumed: sql`consumed + ${creditsToDeduct}`,
-                updatedAt: new Date(),
+                attended: true,
+                durationMinutes: totalMinutes,
+                attendedAt: new Date(),
               })
               .where(
                 and(
-                  eq(credits.courseId, lmsSession.courseId),
-                  eq(credits.learnerId, attendee.learnerId)
-                )
-              );
-
-            const [updatedCredit] = await db
-              .select({ total: credits.total, consumed: credits.consumed })
-              .from(credits)
-              .where(
-                and(
-                  eq(credits.courseId, lmsSession.courseId),
-                  eq(credits.learnerId, attendee.learnerId)
+                  eq(sessionAttendees.id, attendee.id),
+                  eq(sessionAttendees.attended, false)
                 )
               )
-              .limit(1);
+              .returning({ id: sessionAttendees.id });
 
-            const balanceAfter = updatedCredit
-              ? Number(updatedCredit.total) - Number(updatedCredit.consumed)
-              : 0;
+            if (updatedAttendees.length === 0) {
+              // Already marked attended — keep durationMinutes updated without re-deducting credits
+              await tx
+                .update(sessionAttendees)
+                .set({ durationMinutes: totalMinutes })
+                .where(eq(sessionAttendees.id, attendee.id));
+              return;
+            }
 
-            await db
-              .insert(creditLedger)
-              .values({
-                courseId: lmsSession.courseId,
-                learnerId: attendee.learnerId,
-                delta: String(-creditsToDeduct),
-                balanceAfter: String(balanceAfter),
-                note: `Auto-deducted ${creditsToDeduct} credit(s) configured by Admin on meeting end`,
-                source: 'session',
-                sessionId: lmsSession.id,
-              })
-              .catch((err) =>
-                console.error('[Zoom Webhook] Failed to insert creditLedger on meeting end:', err)
-              );
+            if (lmsSession.courseId) {
+              const creditsToDeduct =
+                lmsSession.creditsConsumed !== null && lmsSession.creditsConsumed !== undefined
+                  ? Math.max(0, Number(lmsSession.creditsConsumed))
+                  : 1.0;
+
+              if (creditsToDeduct > 0) {
+                const [updatedCredit] = await tx
+                  .update(credits)
+                  .set({
+                    consumed: sql`consumed + ${creditsToDeduct}`,
+                    updatedAt: new Date(),
+                  })
+                  .where(
+                    and(
+                      eq(credits.courseId, lmsSession.courseId),
+                      eq(credits.learnerId, attendee.learnerId)
+                    )
+                  )
+                  .returning({ total: credits.total, consumed: credits.consumed });
+
+                const balanceAfter = updatedCredit
+                  ? Number(updatedCredit.total) - Number(updatedCredit.consumed)
+                  : 0;
+
+                await tx.insert(creditLedger).values({
+                  courseId: lmsSession.courseId,
+                  learnerId: attendee.learnerId,
+                  delta: String(-creditsToDeduct),
+                  balanceAfter: String(balanceAfter),
+                  note: `Auto-deducted ${creditsToDeduct} credit(s) configured by Admin on meeting end`,
+                  source: 'session',
+                  sessionId: lmsSession.id,
+                });
+              }
+            }
+          } else {
+            await tx
+              .update(sessionAttendees)
+              .set({ durationMinutes: totalMinutes })
+              .where(eq(sessionAttendees.id, attendee.id));
           }
-        }
+        });
       }
     }
   }

@@ -1,5 +1,6 @@
 import { type NextRequest } from 'next/server';
 import { requireAuth, apiSuccess, apiError } from '@/lib/api';
+import { canAccessCourse, canManageCourse } from '@/lib/authz';
 import { db } from '@/lib/drizzle';
 import { timelinePosts, timelineComments, users } from '@/db/schema';
 import { eq, and } from 'drizzle-orm';
@@ -18,7 +19,10 @@ export async function DELETE(
   const userId = session!.user!.id as string;
   const userRole = (session!.user as any).role as string;
 
-  // Check ownership or admin/educator privilege
+  const allowed = await canAccessCourse(userId, userRole, courseId);
+  if (!allowed) return apiError('Forbidden', 403);
+
+  // Check ownership or course manager privilege
   const [existing] = await db
     .select({ id: timelinePosts.id, authorId: timelinePosts.authorId })
     .from(timelinePosts)
@@ -27,7 +31,7 @@ export async function DELETE(
 
   if (!existing) return apiError('Post not found', 404);
 
-  if (existing.authorId !== userId && !['owner', 'admin', 'educator'].includes(userRole)) {
+  if (existing.authorId !== userId && !(await canManageCourse(userId, userRole, courseId))) {
     return apiError('Forbidden', 403);
   }
 
@@ -44,10 +48,26 @@ export async function POST(
   const { session, error } = await requireAuth();
   if (error) return error;
 
-  const { postId } = await params;
+  const { id: courseId, postId } = await params;
   if (!postId) return apiError('Post ID is required', 400);
 
   const userId = session!.user!.id as string;
+  const userRole = (session!.user as any).role as string;
+
+  const allowed = await canAccessCourse(userId, userRole, courseId);
+  if (!allowed) return apiError('Forbidden', 403);
+
+  const [post] = await db
+    .select({ id: timelinePosts.id, commentsDisabled: timelinePosts.commentsDisabled })
+    .from(timelinePosts)
+    .where(and(eq(timelinePosts.id, postId), eq(timelinePosts.courseId, courseId)))
+    .limit(1);
+
+  if (!post) return apiError('Post not found', 404);
+  if (post.commentsDisabled) {
+    return apiError('Comments are disabled for this post', 403);
+  }
+
   const body = await req.json();
 
   if (!body.body || !body.body.trim()) {

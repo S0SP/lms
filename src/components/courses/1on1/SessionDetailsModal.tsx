@@ -146,7 +146,7 @@ export function SessionDetailsModal({
   // ── REAL: Generate Quiz ──
   const handleGenerateQuiz = async () => {
     if (!hasAiKey) {
-      setAiError('No AI API key configured. Add GEMINI_API_KEY or ANTHROPIC_API_KEY in your .env file.');
+      setAiError('No AI API key configured. Configure GEMINI_API_KEY or Google Cloud Vertex AI (GOOGLE_CLOUD_PROJECT) in your .env file.');
       return;
     }
     setGeneratingQuiz(true);
@@ -174,7 +174,7 @@ export function SessionDetailsModal({
   // ── REAL: Generate Revision Notes ──
   const handleGenerateNotes = async () => {
     if (!hasAiKey) {
-      setAiError('No AI API key configured. Add GEMINI_API_KEY or ANTHROPIC_API_KEY in your .env file.');
+      setAiError('No AI API key configured. Configure GEMINI_API_KEY or Google Cloud Vertex AI (GOOGLE_CLOUD_PROJECT) in your .env file.');
       return;
     }
     setGeneratingNotes(true);
@@ -202,7 +202,7 @@ export function SessionDetailsModal({
   // ── REAL: Regenerate Summary ──
   const handleRegenerateSummary = async () => {
     if (!hasAiKey) {
-      setAiError('No AI API key configured. Add GEMINI_API_KEY or ANTHROPIC_API_KEY in your .env file.');
+      setAiError('No AI API key configured. Configure GEMINI_API_KEY or Google Cloud Vertex AI (GOOGLE_CLOUD_PROJECT) in your .env file.');
       return;
     }
     setGeneratingSummary(true);
@@ -328,7 +328,7 @@ export function SessionDetailsModal({
             <div className="flex items-center gap-2.5 p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800">
               <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
               <p className="text-xs text-amber-700 dark:text-amber-300 font-medium">
-                AI features are disabled — no API key configured. Add <code className="font-mono bg-amber-100 dark:bg-amber-900/50 px-1 rounded">GEMINI_API_KEY</code> or <code className="font-mono bg-amber-100 dark:bg-amber-900/50 px-1 rounded">ANTHROPIC_API_KEY</code> to your <code className="font-mono bg-amber-100 dark:bg-amber-900/50 px-1 rounded">.env</code> file.
+                AI features are disabled — no API key configured. Configure <code className="font-mono bg-amber-100 dark:bg-amber-900/50 px-1 rounded">GEMINI_API_KEY</code> or Google Cloud Vertex AI (<code className="font-mono bg-amber-100 dark:bg-amber-900/50 px-1 rounded">GOOGLE_CLOUD_PROJECT</code>) in your <code className="font-mono bg-amber-100 dark:bg-amber-900/50 px-1 rounded">.env</code> file.
               </p>
             </div>
           )}

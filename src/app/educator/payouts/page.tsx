@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { Book, Users, Wallet, Download, ChevronDown, Loader2 } from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Book, Users, Wallet, Download, Loader2, AlertCircle, RefreshCw } from 'lucide-react';
 import {
   Chart as ChartJS,
   CategoryScale,
@@ -57,15 +57,30 @@ const chartOptions = {
   },
 };
 
+type PayoutStatus = 'in_review' | 'approved' | 'paid' | 'rejected';
+
 interface PayoutRecord {
   id: string;
-  month: number;
-  year: number;
-  totalSessions: number;
-  totalAmount: string;
-  status: string;
-  paidAt?: string | null;
-  educatorName: string;
+  amount: string;
+  currency: string;
+  status: PayoutStatus;
+  cyclePeriod: string;
+  sessionCount: number;
+  payoutDate?: string | null;
+  createdAt: string;
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function formatCyclePeriod(cyclePeriod: string): string {
+  const match = /^(\d{4})-(\d{1,2})$/.exec((cyclePeriod || '').trim());
+  if (!match) {
+    return cyclePeriod || '—';
+  }
+  const year = match[1];
+  const monthIdx = parseInt(match[2], 10) - 1;
+  const monthLabel = MONTHS[monthIdx];
+  return monthLabel ? `${monthLabel} ${year}` : cyclePeriod;
 }
 
 export default function EducatorPayouts() {
@@ -73,53 +88,51 @@ export default function EducatorPayouts() {
   const [payouts, setPayouts] = useState<PayoutRecord[]>([]);
   const [dashboardData, setDashboardData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadData = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const [payoutsRes, dashRes] = await Promise.all([
+        fetch('/api/v1/payouts'),
+        fetch('/api/v1/educator/dashboard'),
+      ]);
+
+      if (!payoutsRes.ok || !dashRes.ok) {
+        throw new Error('Failed to load earnings and payout records. Please try again.');
+      }
+
+      const [json, dashJson] = await Promise.all([
+        payoutsRes.json(),
+        dashRes.json(),
+      ]);
+      setPayouts(json.data || []);
+      setDashboardData(dashJson.data || null);
+    } catch (err: any) {
+      console.error('Failed to load payouts data:', err);
+      setError(err?.message || 'Unable to load payouts data.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    async function loadData() {
-      try {
-        setLoading(true);
-        const [payoutsRes, dashRes] = await Promise.all([
-          fetch('/api/v1/payouts'),
-          fetch('/api/v1/educator/dashboard'),
-        ]);
-
-        if (payoutsRes.ok) {
-          const json = await payoutsRes.json();
-          setPayouts(json.data || []);
-        }
-
-        if (dashRes.ok) {
-          const dashJson = await dashRes.json();
-          setDashboardData(dashJson.data || null);
-        }
-      } catch (err) {
-        console.error('Failed to load payouts data:', err);
-      } finally {
-        setLoading(false);
-      }
-    }
-
     loadData();
-  }, []);
+  }, [loadData]);
 
   const totalPaid = payouts
     .filter((p) => p.status === 'paid')
-    .reduce((sum, p) => sum + parseFloat(p.totalAmount || '0'), 0);
+    .reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
 
   const totalPending = payouts
-    .filter((p) => p.status === 'generated' || p.status === 'approved')
-    .reduce((sum, p) => sum + parseFloat(p.totalAmount || '0'), 0);
-
-  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    .filter((p) => p.status === 'in_review' || p.status === 'approved')
+    .reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
 
   // Prepare chart dataset from real payouts
-  const chartLabels = payouts.length > 0
-    ? payouts.slice(0, 6).map((p) => `${months[p.month - 1]} ${p.year}`)
-    : [];
-
-  const chartValues = payouts.length > 0
-    ? payouts.slice(0, 6).map((p) => p.totalSessions)
-    : [];
+  const recentPayouts = payouts.slice(0, 6);
+  const chartLabels = recentPayouts.map((p) => formatCyclePeriod(p.cyclePeriod));
+  const chartValues = recentPayouts.map((p) => Number(p.sessionCount) || 0);
 
   const chartData = {
     labels: chartLabels,
@@ -176,11 +189,28 @@ export default function EducatorPayouts() {
           </div>
         </div>
 
+        {error && (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/60 text-rose-700 dark:text-rose-300">
+            <div className="flex items-center gap-2.5 text-sm font-medium">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+            <button
+              type="button"
+              onClick={loadData}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition-colors self-start sm:self-auto cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Retry
+            </button>
+          </div>
+        )}
+
         {loading ? (
           <div className="py-24 text-center">
             <Loader2 className="w-8 h-8 text-blue-600 animate-spin mx-auto" />
           </div>
-        ) : (
+        ) : activeTab === 'overview' ? (
           <div className="space-y-8">
             {/* Stats Row */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -236,7 +266,9 @@ export default function EducatorPayouts() {
                 </div>
               )}
             </div>
-
+          </div>
+        ) : (
+          <div className="space-y-8">
             {/* Payouts Table */}
             <div className="bg-white dark:bg-[#161B26] rounded-[12px] border border-[#c1c6d6] dark:border-gray-800 shadow-sm overflow-hidden">
               <div className="p-6 border-b border-[#c1c6d6] dark:border-gray-800 flex justify-between items-center bg-[#faf8ff] dark:bg-gray-800/30">
@@ -275,24 +307,28 @@ export default function EducatorPayouts() {
                           className="hover:bg-[#f2f3ff]/50 dark:hover:bg-gray-800/30 transition-colors"
                         >
                           <td className="px-6 py-4 font-semibold text-[#131b2d] dark:text-gray-100">
-                            {months[row.month - 1]} {row.year}
+                            {formatCyclePeriod(row.cyclePeriod)}
                           </td>
                           <td className="px-6 py-4 text-gray-600 dark:text-gray-300">
-                            {row.totalSessions} sessions
+                            {Number(row.sessionCount) || 0} sessions
                           </td>
                           <td className="px-6 py-4">
                             <span
                               className={`px-2.5 py-0.5 rounded-full text-xs font-semibold capitalize ${
                                 row.status === 'paid'
                                   ? 'bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-400'
+                                  : row.status === 'rejected'
+                                  ? 'bg-rose-50 dark:bg-rose-900/20 text-rose-700 dark:text-rose-400'
+                                  : row.status === 'approved'
+                                  ? 'bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-400'
                                   : 'bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-400'
                               }`}
                             >
-                              {row.status}
+                              {(row.status || 'in_review').replace('_', ' ')}
                             </span>
                           </td>
                           <td className="px-6 py-4 text-right font-bold text-gray-900 dark:text-gray-100">
-                            ₹{parseFloat(row.totalAmount).toLocaleString('en-IN')}
+                            ₹{(parseFloat(row.amount) || 0).toLocaleString('en-IN')}
                           </td>
                         </tr>
                       ))

@@ -771,23 +771,38 @@ export function CourseWorkspace1on1({
                 )}
               </div>
 
-              {/* Admin / Manager Card */}
+              {/* Academic Support Card */}
               <div className="bg-white dark:bg-neutral-900 border border-neutral-200/80 dark:border-neutral-800 rounded-2xl p-6 shadow-xs">
                 <h2 className="text-xs font-semibold text-neutral-400 uppercase tracking-wider mb-4">
-                  Course Manager
+                  Academic Support
                 </h2>
                 <div className="flex items-center gap-3">
-                  <div className="w-12 h-12 rounded-full bg-gradient-to-tr from-pink-500 to-rose-500 text-white font-bold flex items-center justify-center text-base shadow-sm">
-                    MK
+                  <div className="w-12 h-12 rounded-full bg-gradient-to-tr from-blue-500 to-indigo-500 text-white font-bold flex items-center justify-center text-base shadow-sm">
+                    UY
                   </div>
-                  <div>
+                  <div className="min-w-0 flex-1">
                     <h3 className="text-sm font-bold text-neutral-900 dark:text-white">
-                      Ms. Khushi
+                      UnboundYou Academic Support
                     </h3>
-                    <p className="text-xs text-neutral-500">Academic Counselor & Admin</p>
-                    <p className="text-xs text-neutral-400 mt-0.5">khushi@unboundyou.com</p>
+                    <p className="text-xs text-neutral-500">Course & Scheduling Assistance</p>
+                    <a
+                      href="mailto:support@unboundyou.com"
+                      className="text-xs text-blue-600 dark:text-blue-400 hover:underline mt-0.5 inline-block"
+                    >
+                      support@unboundyou.com
+                    </a>
                   </div>
                 </div>
+                {(userRole === 'admin' || userRole === 'educator') && (
+                  <button
+                    type="button"
+                    onClick={() => router.push(userRole === 'admin' ? '/admin/chats' : '/educator/chats')}
+                    className="mt-4 w-full px-3 py-2 text-xs font-semibold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-950/60 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    Open Support Chats
+                  </button>
+                )}
               </div>
             </div>
           </div>

@@ -297,17 +297,33 @@ export default function StudentAssignmentModal({
               </div>
               {submission.fileR2Keys && submission.fileR2Keys.length > 0 && (
                 <div className="space-y-1 pt-1">
-                  {submission.fileR2Keys.map((key: string, idx: number) => (
-                    <div key={idx} className="flex items-center justify-between text-xs text-gray-700 dark:text-gray-300 bg-white dark:bg-[#161B26] p-2 rounded-lg border border-gray-100 dark:border-gray-800">
-                      <div className="flex items-center gap-2 truncate">
-                        <FileText className="w-3.5 h-3.5 text-blue-500" />
-                        <span className="truncate">{key.split('/').pop()}</span>
+                  {submission.fileR2Keys.map((key: string, idx: number) => {
+                    const fileUrl = key.startsWith('http')
+                      ? key
+                      : `/api/v1/uploads/download?key=${encodeURIComponent(key)}`;
+                    return (
+                      <div key={idx} className="flex items-center justify-between text-xs text-gray-700 dark:text-gray-300 bg-white dark:bg-[#161B26] p-2 rounded-lg border border-gray-100 dark:border-gray-800">
+                        <div className="flex items-center gap-2 truncate">
+                          <FileText className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                          <span className="truncate">{key.split('/').pop()}</span>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-[10px] text-emerald-600 font-medium bg-emerald-50 dark:bg-emerald-900/30 px-1.5 py-0.5 rounded">
+                            Uploaded
+                          </span>
+                          <a
+                            href={fileUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            download
+                            className="px-2 py-0.5 bg-blue-50 hover:bg-blue-100 dark:bg-blue-900/30 dark:hover:bg-blue-900/50 text-blue-600 dark:text-blue-400 font-semibold rounded text-[10px] flex items-center gap-1 transition-colors"
+                          >
+                            <Download className="w-3 h-3" /> Download
+                          </a>
+                        </div>
                       </div>
-                      <span className="text-[10px] text-emerald-600 font-medium bg-emerald-50 dark:bg-emerald-900/30 px-1.5 py-0.5 rounded">
-                        Uploaded
-                      </span>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

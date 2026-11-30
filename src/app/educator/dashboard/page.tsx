@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import Link from 'next/link';
 import {
   Calendar,
@@ -13,6 +13,7 @@ import {
   Loader2,
   CalendarCheck,
   AlertCircle,
+  RefreshCw,
 } from 'lucide-react';
 
 interface DashboardData {
@@ -36,24 +37,29 @@ interface DashboardData {
 export default function EducatorDashboard() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadStats = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const res = await fetch('/api/v1/educator/dashboard');
+      if (!res.ok) {
+        throw new Error('Failed to load educator dashboard stats. Please try again.');
+      }
+      const json = await res.json();
+      setData(json.data);
+    } catch (err: any) {
+      console.error('Failed to load educator dashboard stats:', err);
+      setError(err?.message || 'Unable to load dashboard data.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    async function loadStats() {
-      try {
-        const res = await fetch('/api/v1/educator/dashboard');
-        if (res.ok) {
-          const json = await res.json();
-          setData(json.data);
-        }
-      } catch (err) {
-        console.error('Failed to load educator dashboard stats:', err);
-      } finally {
-        setLoading(false);
-      }
-    }
-
     loadStats();
-  }, []);
+  }, [loadStats]);
 
   return (
     <div className="p-4 md:p-8 max-w-7xl mx-auto space-y-8">
@@ -82,6 +88,24 @@ export default function EducatorDashboard() {
           </Link>
         </div>
       </div>
+
+      {/* Error Banner */}
+      {error && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/60 text-rose-700 dark:text-rose-300">
+          <div className="flex items-center gap-2.5 text-sm font-medium">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={loadStats}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition-colors self-start sm:self-auto cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* Metrics Row */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5">

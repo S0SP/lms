@@ -22,6 +22,11 @@ export async function GET(req: NextRequest) {
   const creditsOpParam = searchParams.get('creditsOp') as ('lt' | 'eq' | 'gt') | null;
   const creditsValParam = searchParams.get('creditsVal') ? parseFloat(searchParams.get('creditsVal')!) : undefined;
 
+  const rawPage = parseInt(searchParams.get('page') ?? '1', 10);
+  const rawPerPage = parseInt(searchParams.get('perPage') ?? '20', 10);
+  const page = Number.isFinite(rawPage) && rawPage >= 1 ? rawPage : 1;
+  const perPage = Number.isFinite(rawPerPage) && rawPerPage >= 1 ? Math.min(100, rawPerPage) : 20;
+
   const result = await courseService.getCourses({
     type: searchParams.get('type') || undefined,
     status: searchParams.get('status') || undefined,
@@ -33,8 +38,8 @@ export async function GET(req: NextRequest) {
     creditsOp: creditsOpParam || undefined,
     creditsVal: !isNaN(creditsValParam as number) ? creditsValParam : undefined,
     isTemplate,
-    page: Math.max(1, parseInt(searchParams.get('page') ?? '1')),
-    perPage: Math.min(100, parseInt(searchParams.get('perPage') ?? '20'))
+    page,
+    perPage,
   });
 
   return apiSuccess(result.courses, {

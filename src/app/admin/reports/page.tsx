@@ -1,5 +1,5 @@
 import { reportRepository } from '@/repositories/reportRepository';
-import { isAnthropicEnabled } from '@/lib/integrations/anthropic';
+import { isGeminiEnabled } from '@/lib/integrations/gemini';
 import ReportsWorkspace, { type ReportListItem } from '@/components/admin/ReportsWorkspace';
 
 export const dynamic = 'force-dynamic';
@@ -39,7 +39,7 @@ export default async function AdminReportsPage() {
     <ReportsWorkspace
       drafts={serialise(drafts.reports)}
       sent={serialise(sent.reports)}
-      aiEnabled={isAnthropicEnabled()}
+      aiEnabled={isGeminiEnabled()}
     />
   );
 }

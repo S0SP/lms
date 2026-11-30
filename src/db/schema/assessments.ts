@@ -7,6 +7,7 @@ import {
   integer,
   numeric,
   index,
+  uniqueIndex,
   jsonb,
 } from 'drizzle-orm/pg-core';
 import { contentResources } from './content';
@@ -72,6 +73,7 @@ export const assessmentSubmissions = pgTable(
     index('assessment_submissions_learner_idx').on(t.learnerId),
     // For SLA reminder: find submissions where graded_at IS NULL older than 72h
     index('assessment_submissions_ungraded_idx').on(t.gradedAt, t.submittedAt),
+    uniqueIndex('assessment_submissions_assessment_learner_uq').on(t.assessmentId, t.learnerId),
   ],
 );
 
@@ -87,7 +89,10 @@ export const assessmentScores = pgTable(
     marksAwarded: numeric('marks_awarded', { precision: 8, scale: 2 }).notNull(),
     comment: text('comment'),
   },
-  (t) => [index('assessment_scores_submission_idx').on(t.submissionId)],
+  (t) => [
+    index('assessment_scores_submission_idx').on(t.submissionId),
+    uniqueIndex('assessment_scores_sub_criterion_uq').on(t.submissionId, t.criterionId),
+  ],
 );
 
 export type Assessment = typeof assessments.$inferSelect;

@@ -5,6 +5,15 @@ import {
   GradeAssessmentParams,
 } from '@/repositories/assessmentRepository';
 
+const ALLOWED_SUBMISSION_KEY_PREFIXES = ['submission-files/'];
+
+function isValidSubmissionKey(key: unknown): key is string {
+  if (typeof key !== 'string') return false;
+  const trimmed = key.trim();
+  if (!trimmed || trimmed.includes('..') || trimmed.includes('\\')) return false;
+  return ALLOWED_SUBMISSION_KEY_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
+}
+
 export const assessmentService = {
   async createAssessment(data: CreateAssessmentParams) {
     if (!data.title?.trim()) {
@@ -56,19 +65,34 @@ export const assessmentService = {
       throw new Error('This assignment is not currently accepting submissions (it has been revoked or is in draft).');
     }
 
+    if (assessment.startsOn && new Date() < new Date(assessment.startsOn)) {
+      throw new Error(`This assignment is not open for submissions until ${new Date(assessment.startsOn).toLocaleString()}`);
+    }
+
     if (assessment.endsOn && new Date() > new Date(assessment.endsOn)) {
       throw new Error(`The deadline for this assignment passed on ${new Date(assessment.endsOn).toLocaleString()}`);
     }
 
-    if (!data.fileR2Keys || data.fileR2Keys.length === 0) {
+    if (!Array.isArray(data.fileR2Keys) || data.fileR2Keys.length === 0) {
       throw new Error('At least one uploaded file is required for submission');
     }
 
-    return await assessmentRepository.submit(data);
+    const sanitizedKeys: string[] = [];
+    for (const key of data.fileR2Keys) {
+      if (!isValidSubmissionKey(key)) {
+        throw new Error('Invalid submission file key');
+      }
+      sanitizedKeys.push(key.trim());
+    }
+
+    return await assessmentRepository.submit({
+      ...data,
+      fileR2Keys: sanitizedKeys,
+    });
   },
 
   async gradeSubmission(data: GradeAssessmentParams) {
-    if (data.totalScore < 0) {
+    if (!Number.isFinite(data.totalScore) || data.totalScore < 0) {
       throw new Error('Score cannot be negative');
     }
     return await assessmentRepository.gradeSubmission(data);

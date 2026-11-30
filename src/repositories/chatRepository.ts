@@ -1,7 +1,16 @@
 import { db } from '@/lib/drizzle';
-import { chatMembers, chatMessages, chatThreads, courses, users } from '@/db/schema';
+import {
+  chatMembers,
+  chatMessages,
+  chatThreads,
+  courseEducators,
+  courseEnrollments,
+  courses,
+  parentProfiles,
+  users,
+} from '@/db/schema';
 import { alias } from 'drizzle-orm/pg-core';
-import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 
 /**
  * A row in `chat_members` is the ONLY authorization source for this feature.
@@ -426,6 +435,108 @@ export async function markThreadRead(threadId: string, userId: string): Promise<
 }
 
 /**
+ * Resolves the set of user IDs a viewer is permitted to message.
+ * - owner / admin: unrestricted (allowedIds = null)
+ * - learner: active admins/owners + educators assigned to their enrolled courses
+ * - parent: active admins/owners + educators assigned to their linked learners' enrolled courses
+ * - educator: active admins/owners + learners enrolled in their courses + those learners' parents
+ */
+async function getAllowedRecipientScope(viewerId: string): Promise<{
+  isAdmin: boolean;
+  allowedIds: string[] | null;
+}> {
+  const [viewer] = await db
+    .select({ id: users.id, role: users.role })
+    .from(users)
+    .where(eq(users.id, viewerId))
+    .limit(1);
+
+  if (!viewer) return { isAdmin: false, allowedIds: [] };
+  if (viewer.role === 'owner' || viewer.role === 'admin') {
+    return { isAdmin: true, allowedIds: null };
+  }
+
+  const adminRows = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.isActive, true), inArray(users.role, ['owner', 'admin'])))
+    .limit(50);
+
+  const allowed = new Set<string>(adminRows.map((a) => a.id));
+
+  if (viewer.role === 'learner') {
+    const eduRows = await db
+      .select({ educatorId: courseEducators.educatorId })
+      .from(courseEnrollments)
+      .innerJoin(courseEducators, eq(courseEnrollments.courseId, courseEducators.courseId))
+      .where(
+        and(
+          eq(courseEnrollments.learnerId, viewerId),
+          ne(courseEnrollments.status, 'cancelled'),
+        ),
+      )
+      .limit(200);
+    for (const r of eduRows) allowed.add(r.educatorId);
+  } else if (viewer.role === 'parent') {
+    const eduRows = await db
+      .select({ educatorId: courseEducators.educatorId })
+      .from(parentProfiles)
+      .innerJoin(courseEnrollments, eq(parentProfiles.learnerId, courseEnrollments.learnerId))
+      .innerJoin(courseEducators, eq(courseEnrollments.courseId, courseEducators.courseId))
+      .where(
+        and(
+          eq(parentProfiles.userId, viewerId),
+          ne(courseEnrollments.status, 'cancelled'),
+        ),
+      )
+      .limit(200);
+    for (const r of eduRows) allowed.add(r.educatorId);
+  } else if (viewer.role === 'educator') {
+    const assignedCourses = await db
+      .select({ courseId: courseEducators.courseId })
+      .from(courseEducators)
+      .where(eq(courseEducators.educatorId, viewerId))
+      .limit(200);
+
+    const courseIds = assignedCourses.map((c) => c.courseId);
+    if (courseIds.length > 0) {
+      const enrolledLearners = await db
+        .select({ learnerId: courseEnrollments.learnerId })
+        .from(courseEnrollments)
+        .where(
+          and(
+            inArray(courseEnrollments.courseId, courseIds),
+            ne(courseEnrollments.status, 'cancelled'),
+          ),
+        )
+        .limit(500);
+
+      const learnerIds = [...new Set(enrolledLearners.map((e) => e.learnerId))];
+      for (const lid of learnerIds) allowed.add(lid);
+
+      if (learnerIds.length > 0) {
+        const linkedParents = await db
+          .select({ userId: parentProfiles.userId })
+          .from(parentProfiles)
+          .where(
+            and(
+              inArray(parentProfiles.learnerId, learnerIds),
+              isNotNull(parentProfiles.userId),
+            ),
+          )
+          .limit(500);
+        for (const p of linkedParents) {
+          if (p.userId) allowed.add(p.userId);
+        }
+      }
+    }
+  }
+
+  allowed.delete(viewerId);
+  return { isAdmin: false, allowedIds: [...allowed] };
+}
+
+/**
  * Creates or retrieves an existing direct 1-to-1 conversation thread between two users.
  */
 export async function getOrCreateDirectThread(
@@ -434,6 +545,11 @@ export async function getOrCreateDirectThread(
 ): Promise<{ id: string; isNew: boolean }> {
   if (creatorId === recipientId) {
     throw new Error('Cannot start a chat with yourself');
+  }
+
+  const scope = await getAllowedRecipientScope(creatorId);
+  if (!scope.isAdmin && (!scope.allowedIds || !scope.allowedIds.includes(recipientId))) {
+    throw new Error('Forbidden: you are not allowed to message this user');
   }
 
   // Look for existing direct thread with both members
@@ -506,20 +622,44 @@ export async function getOrCreateDirectThread(
 
 /**
  * Returns platform users that the current user can initiate a conversation with.
+ * Emails are only exposed to admin/owner callers.
  */
 export async function listAvailableChatRecipients(viewerId: string) {
-  const rows = await db
+  const scope = await getAllowedRecipientScope(viewerId);
+
+  if (scope.isAdmin) {
+    return await db
+      .select({
+        id: users.id,
+        name: users.name,
+        email: users.email,
+        role: users.role,
+        avatarUrl: users.avatarUrl,
+      })
+      .from(users)
+      .where(and(eq(users.isActive, true), sql`${users.id} != ${viewerId}`))
+      .orderBy(asc(users.name))
+      .limit(50);
+  }
+
+  if (!scope.allowedIds || scope.allowedIds.length === 0) {
+    return [];
+  }
+
+  return await db
     .select({
       id: users.id,
       name: users.name,
-      email: users.email,
       role: users.role,
       avatarUrl: users.avatarUrl,
     })
     .from(users)
-    .where(and(eq(users.isActive, true), sql`${users.id} != ${viewerId}`))
+    .where(
+      and(
+        eq(users.isActive, true),
+        inArray(users.id, scope.allowedIds),
+      ),
+    )
     .orderBy(asc(users.name))
     .limit(50);
-
-  return rows;
 }

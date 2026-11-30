@@ -1,6 +1,11 @@
 import { type NextRequest } from 'next/server';
 import { requireAuth, apiSuccess, apiError } from '@/lib/api';
 import { quizService } from '@/services/quizService';
+import {
+  resolveCourseIdFromResource,
+  canAccessCourse,
+  canManageCourse,
+} from '@/lib/authz';
 
 // GET /api/v1/quizzes/[id]
 // Can be called with testId or resourceId
@@ -16,18 +21,30 @@ export async function GET(
 
   const userId = session.user?.id as string;
   const userRole = (session.user as any)?.role as string;
-  const isStaff = ['owner', 'admin', 'educator'].includes(userRole || '');
+  if (!userId) return apiError('Unauthorized', 401);
 
   try {
-    let quiz = await quizService.getQuiz(id, isStaff, userId);
+    let quiz = await quizService.getQuiz(id, false, userId);
     if (!quiz) {
-      quiz = await quizService.getQuizByResourceId(id, isStaff, userId);
+      quiz = await quizService.getQuizByResourceId(id, false, userId);
     }
 
     if (!quiz) return apiError('Quiz not found', 404);
 
-    if (!isStaff && !quiz.isPublished) {
+    const courseId = await resolveCourseIdFromResource(quiz.resourceId);
+    if (!courseId) return apiError('Quiz not found', 404);
+
+    const hasAccess = await canAccessCourse(userId, userRole || '', courseId);
+    if (!hasAccess) return apiError('Forbidden', 403);
+
+    const canManage = await canManageCourse(userId, userRole || '', courseId);
+    if (!canManage && !quiz.isPublished) {
       return apiError('Quiz not found or currently revoked', 404);
+    }
+
+    if (canManage) {
+      const staffQuiz = await quizService.getQuiz(quiz.id, true, userId);
+      return apiSuccess(staffQuiz ?? quiz);
     }
 
     return apiSuccess(quiz);

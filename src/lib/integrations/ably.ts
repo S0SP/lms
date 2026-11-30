@@ -22,10 +22,10 @@ export function threadChannelName(threadId: string): string {
  * a DB membership check, so a revoked membership takes effect on the next token
  * refresh. Users with no threads get an empty capability (connect-only).
  */
-export function buildCapability(threadIds: string[]): Record<string, ('subscribe' | 'publish' | 'history')[]> {
+export function buildCapability(threadIds: string[]): Record<string, ('subscribe')[]> {
   if (threadIds.length === 0) return {};
   return Object.fromEntries(
-    threadIds.map((id) => [threadChannelName(id), ['subscribe', 'publish', 'history']]),
+    threadIds.map((id) => [threadChannelName(id), ['subscribe']]),
   );
 }
 

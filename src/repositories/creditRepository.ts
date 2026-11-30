@@ -35,53 +35,55 @@ export const creditRepository = {
   },
 
   async adjustCredit(data: z.infer<typeof adjustCreditSchema>, adminId: string) {
-    // 0. Ensure learner is enrolled in the course
-    await db
-      .insert(courseEnrollments)
-      .values({
-        courseId: data.courseId,
-        learnerId: data.learnerId,
-        status: 'active',
-      })
-      .onConflictDoNothing();
+    return await db.transaction(async (tx) => {
+      // 0. Ensure learner is enrolled in the course
+      await tx
+        .insert(courseEnrollments)
+        .values({
+          courseId: data.courseId,
+          learnerId: data.learnerId,
+          status: 'active',
+        })
+        .onConflictDoNothing();
 
-    // 1. Upsert the credits balance
-    await db
-      .insert(credits)
-      .values({
-        courseId: data.courseId,
-        learnerId: data.learnerId,
-        total: String(Math.max(0, data.delta)),
-        consumed: '0',
-        adjustedBy: adminId,
-        adjustedAt: new Date(),
-      })
-      .onConflictDoUpdate({
-        target: [credits.courseId, credits.learnerId],
-        set: {
-          total: sql`credits.total + ${data.delta}`,
+      // 1. Upsert the credits balance atomically
+      const [updated] = await tx
+        .insert(credits)
+        .values({
+          courseId: data.courseId,
+          learnerId: data.learnerId,
+          total: String(Math.max(0, data.delta)),
+          consumed: '0',
           adjustedBy: adminId,
           adjustedAt: new Date(),
-          updatedAt: new Date(),
-        },
+        })
+        .onConflictDoUpdate({
+          target: [credits.courseId, credits.learnerId],
+          set: {
+            total: sql`credits.total + ${data.delta}`,
+            adjustedBy: adminId,
+            adjustedAt: new Date(),
+            updatedAt: new Date(),
+          },
+        })
+        .returning();
+
+      // 2. Compute remaining balance consistently (total - consumed)
+      const balanceAfter = Number(updated?.total ?? 0) - Number(updated?.consumed ?? 0);
+
+      // 3. Append a ledger entry
+      await tx.insert(creditLedger).values({
+        courseId: data.courseId,
+        learnerId: data.learnerId,
+        delta: String(data.delta),
+        balanceAfter: balanceAfter.toFixed(2),
+        note: (data as any).note ?? data.reason ?? null,
+        source: 'admin',
+        adjustedBy: adminId,
       });
 
-    // 2. Fetch the updated balance
-    const updated = await this.getCredit(data.courseId, data.learnerId);
-    const balanceAfter = parseFloat(updated?.total ?? '0');
-
-    // 3. Append a ledger entry
-    await db.insert(creditLedger).values({
-      courseId: data.courseId,
-      learnerId: data.learnerId,
-      delta: String(data.delta),
-      balanceAfter: String(balanceAfter),
-      note: (data as any).note ?? data.reason ?? null,
-      source: 'admin',
-      adjustedBy: adminId,
+      return updated;
     });
-
-    return updated;
   },
 
   /**
@@ -94,31 +96,31 @@ export const creditRepository = {
     sessionId: string,
     creditsToConsume = 1.0
   ) {
-    const existing = await this.getCredit(courseId, learnerId);
-    if (!existing) return null;
+    return await db.transaction(async (tx) => {
+      const [updatedCredit] = await tx
+        .update(credits)
+        .set({
+          consumed: sql`credits.consumed + ${creditsToConsume}`,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(credits.courseId, courseId), eq(credits.learnerId, learnerId)))
+        .returning();
 
-    // Deduct from both consumed and total (total is not changed — consumed tracks usage)
-    await db
-      .update(credits)
-      .set({
-        consumed: sql`credits.consumed + ${creditsToConsume}`,
-        updatedAt: new Date(),
-      })
-      .where(and(eq(credits.courseId, courseId), eq(credits.learnerId, learnerId)));
+      if (!updatedCredit) return null;
 
-    const updatedCredit = await this.getCredit(courseId, learnerId);
-    const balanceAfter = parseFloat(updatedCredit?.total ?? '0') - parseFloat(updatedCredit?.consumed ?? '0');
+      const balanceAfter = Number(updatedCredit.total) - Number(updatedCredit.consumed);
 
-    await db.insert(creditLedger).values({
-      courseId,
-      learnerId,
-      delta: String(-creditsToConsume),
-      balanceAfter: String(balanceAfter),
-      note: 'Session completed',
-      source: 'session',
-      sessionId,
+      await tx.insert(creditLedger).values({
+        courseId,
+        learnerId,
+        delta: String(-creditsToConsume),
+        balanceAfter: balanceAfter.toFixed(2),
+        note: 'Session completed',
+        source: 'session',
+        sessionId,
+      });
+
+      return updatedCredit;
     });
-
-    return updatedCredit;
   },
 };

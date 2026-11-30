@@ -103,7 +103,7 @@ export default async function ParentReports() {
           {reports.map((r) => (
             <Link
               key={r.id}
-              href={`/student/progress-reports/${r.id}`}
+              href={`/parent/reports/${r.id}`}
               className="group block bg-white dark:bg-[#1E2535] border border-gray-200 dark:border-gray-800 rounded-lg shadow-sm overflow-hidden transition-all hover:border-blue-400 hover:shadow"
             >
               <div className="p-5 md:p-6 flex flex-col md:flex-row md:items-start gap-5">

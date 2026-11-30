@@ -43,6 +43,15 @@ export interface SubmitQuizAttemptParams {
   }[];
 }
 
+function shuffleArray<T>(items: T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
 export const quizRepository = {
   async create(data: CreateQuizParams) {
     return await db.transaction(async (tx) => {
@@ -159,11 +168,14 @@ export const quizRepository = {
     return {
       ...test,
       negativeMarking: test.negativeMarking ? Number(test.negativeMarking) : null,
-      questions: questions.map((q) => ({
-        ...q,
-        marks: Number(q.marks),
-        options: optionsByQuestion.get(q.id) || [],
-      })),
+      questions: questions.map((q) => {
+        const qOptions = optionsByQuestion.get(q.id) || [];
+        return {
+          ...q,
+          marks: Number(q.marks),
+          options: test.shuffleOptions && !includeAnswers ? shuffleArray(qOptions) : qOptions,
+        };
+      }),
     };
   },
 
@@ -230,6 +242,31 @@ export const quizRepository = {
         .limit(1);
 
       if (!attempt) throw new Error('Test attempt not found');
+      if (attempt.submittedAt) throw new Error('Attempt already submitted');
+
+      const [test] = await tx
+        .select({
+          negativeMarking: tests.negativeMarking,
+          timeLimitSeconds: tests.timeLimitSeconds,
+          resourceId: tests.resourceId,
+          isPublished: contentResources.isPublished,
+        })
+        .from(tests)
+        .innerJoin(contentResources, eq(tests.resourceId, contentResources.id))
+        .where(eq(tests.id, attempt.testId))
+        .limit(1);
+
+      if (!test || !test.isPublished) {
+        throw new Error('This quiz is not currently available (revoked or draft).');
+      }
+
+      if (
+        test.timeLimitSeconds &&
+        test.timeLimitSeconds > 0 &&
+        Date.now() > attempt.startedAt.getTime() + (test.timeLimitSeconds + 10) * 1000
+      ) {
+        throw new Error('Time limit exceeded');
+      }
 
       // Fetch questions and correct options to auto-grade
       const questions = await tx
@@ -245,22 +282,22 @@ export const quizRepository = {
             .where(inArray(testQuestionOptions.questionId, questionIds))
         : [];
 
-      const [test] = await tx
-        .select({
-          negativeMarking: tests.negativeMarking,
-          resourceId: tests.resourceId,
-        })
-        .from(tests)
-        .where(eq(tests.id, attempt.testId))
-        .limit(1);
-
-      const negMark = test?.negativeMarking ? Number(test.negativeMarking) : 0;
+      const negMark = test.negativeMarking ? Number(test.negativeMarking) : 0;
       let totalAutoScore = 0;
 
-      // Clean existing answers for this attempt if resubmitting
+      // Deduplicate answers by questionId (last entry wins)
+      const uniqueAnswersMap = new Map<string, { questionId: string; answerJson: any }>();
+      for (const ans of data.answers) {
+        if (ans?.questionId) {
+          uniqueAnswersMap.set(ans.questionId, ans);
+        }
+      }
+      const deduplicatedAnswers = Array.from(uniqueAnswersMap.values());
+
+      // Clean existing draft answers for this attempt before writing final graded answers
       await tx.delete(testAnswers).where(eq(testAnswers.attemptId, attempt.id));
 
-      for (const ans of data.answers) {
+      for (const ans of deduplicatedAnswers) {
         const q = questions.find((item) => item.id === ans.questionId);
         if (!q) continue;
 
@@ -281,7 +318,12 @@ export const quizRepository = {
             marksAwarded = isCorrect ? qMarks : -negMark;
           }
         } else if (q.type === 'multi_correct') {
-          const selectedIds: string[] = ans.answerJson?.selectedOptionIds || [];
+          const rawSelectedIds: unknown[] = Array.isArray(ans.answerJson?.selectedOptionIds)
+            ? ans.answerJson.selectedOptionIds
+            : [];
+          const selectedIds = Array.from(
+            new Set(rawSelectedIds.filter((id): id is string => typeof id === 'string' && id.length > 0))
+          );
           if (selectedIds.length > 0) {
             const hasAllCorrect =
               correctOptions.length === selectedIds.length &&
@@ -290,36 +332,42 @@ export const quizRepository = {
             marksAwarded = isCorrect ? qMarks : -negMark;
           }
         } else if (q.type === 'number' || q.type === 'fill_blank') {
-          const textAns = String(ans.answerJson?.textAnswer || '').trim().toLowerCase();
-          const matches = correctOptions.some(
-            (o) => o.body.trim().toLowerCase() === textAns
-          );
-          isCorrect = matches;
-          marksAwarded = isCorrect ? qMarks : 0;
+          const textAns = String(ans.answerJson?.textAnswer ?? '').trim().toLowerCase();
+          if (textAns.length > 0) {
+            const matches = correctOptions.some(
+              (o) => o.body.trim().toLowerCase() === textAns
+            );
+            isCorrect = matches;
+            marksAwarded = isCorrect ? qMarks : -negMark;
+          }
         }
 
-        if (marksAwarded > 0) {
-          totalAutoScore += marksAwarded;
-        }
+        totalAutoScore += marksAwarded;
 
         await tx.insert(testAnswers).values({
           attemptId: attempt.id,
           questionId: q.id,
           answerJson: ans.answerJson,
           isCorrect,
-          marksAwarded: String(Math.max(0, marksAwarded)),
+          marksAwarded: String(marksAwarded),
         });
       }
 
-      // Update attempt with autoScore & submittedAt
+      const finalAutoScore = Math.max(0, totalAutoScore);
+
+      // Update attempt atomically with autoScore & submittedAt
       const [updatedAttempt] = await tx
         .update(testAttempts)
         .set({
-          autoScore: String(totalAutoScore),
+          autoScore: String(finalAutoScore),
           submittedAt: new Date(),
         })
-        .where(eq(testAttempts.id, attempt.id))
+        .where(and(eq(testAttempts.id, attempt.id), isNull(testAttempts.submittedAt)))
         .returning();
+
+      if (!updatedAttempt) {
+        throw new Error('Attempt already submitted');
+      }
 
       // Update learner progress to 100% complete
       if (test?.resourceId) {
@@ -411,8 +459,37 @@ export const quizRepository = {
       if (!attempt) throw new Error('Attempt not found');
       if (attempt.submittedAt) throw new Error('Attempt already submitted');
 
+      const [test] = await tx
+        .select({
+          timeLimitSeconds: tests.timeLimitSeconds,
+          isPublished: contentResources.isPublished,
+        })
+        .from(tests)
+        .innerJoin(contentResources, eq(tests.resourceId, contentResources.id))
+        .where(eq(tests.id, attempt.testId))
+        .limit(1);
+
+      if (!test || !test.isPublished) {
+        throw new Error('This quiz is not currently available (revoked or draft).');
+      }
+
+      if (
+        test.timeLimitSeconds &&
+        test.timeLimitSeconds > 0 &&
+        Date.now() > attempt.startedAt.getTime() + (test.timeLimitSeconds + 10) * 1000
+      ) {
+        throw new Error('Time limit exceeded');
+      }
+
+      const uniqueAnswersMap = new Map<string, { questionId: string; answerJson: any }>();
       for (const ans of answers) {
-        if (!ans.questionId) continue;
+        if (ans?.questionId) {
+          uniqueAnswersMap.set(ans.questionId, ans);
+        }
+      }
+      const deduplicatedAnswers = Array.from(uniqueAnswersMap.values());
+
+      for (const ans of deduplicatedAnswers) {
         await tx
           .delete(testAnswers)
           .where(and(eq(testAnswers.attemptId, attemptId), eq(testAnswers.questionId, ans.questionId)));
@@ -424,7 +501,7 @@ export const quizRepository = {
         });
       }
 
-      return { saved: true, count: answers.length };
+      return { saved: true, count: deduplicatedAnswers.length };
     });
   },
 };

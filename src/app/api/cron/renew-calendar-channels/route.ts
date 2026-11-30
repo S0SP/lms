@@ -9,14 +9,17 @@ import { apiSuccess, apiError } from '@/lib/api';
 // POST /api/cron/renew-calendar-channels
 // Daily cron job triggered by QStash to renew Google Calendar watch channels before they expire (Google channels expire in max 7 days).
 export async function POST(req: NextRequest) {
-  // 1. Signature verification if QStash is active
-  if (isQstashEnabled()) {
-    const rawBody = await req.text();
-    const signature = req.headers.get('upstash-signature');
-    const isValid = await verifyQstashRequest(signature, rawBody);
-    if (!isValid) {
-      return apiError('Invalid QStash signature', 401);
-    }
+  // 0. Fail closed if QStash is not configured
+  if (!isQstashEnabled()) {
+    return apiError('QStash is not configured on this deployment', 503);
+  }
+
+  // 1. Signature verification
+  const rawBody = await req.text();
+  const signature = req.headers.get('upstash-signature');
+  const isValid = await verifyQstashRequest(signature, rawBody);
+  if (!isValid) {
+    return apiError('Invalid QStash signature', 401);
   }
 
   try {

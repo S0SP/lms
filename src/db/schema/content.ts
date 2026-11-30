@@ -8,6 +8,7 @@ import {
   integer,
   numeric,
   index,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import { courses } from './courses';
 import { users } from './users';
@@ -116,6 +117,7 @@ export const learnerContentProgress = pgTable(
   (t) => [
     index('learner_progress_resource_idx').on(t.resourceId),
     index('learner_progress_learner_idx').on(t.learnerId),
+    uniqueIndex('learner_content_progress_res_learner_uq').on(t.resourceId, t.learnerId),
   ],
 );
 

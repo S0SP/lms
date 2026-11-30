@@ -1,6 +1,7 @@
 import { type NextRequest } from 'next/server';
 import { requireAuth, apiSuccess, apiError } from '@/lib/api';
 import { assessmentService } from '@/services/assessmentService';
+import { resolveCourseIdFromResource, canAccessCourse } from '@/lib/authz';
 
 // POST /api/v1/assignments/[id]/submit
 // Student uploads completed assignment files
@@ -14,7 +15,24 @@ export async function POST(
   const { id } = await params;
   if (!id) return apiError('Assignment ID is required', 400);
 
+  const learnerId = (session.user as any)?.id as string;
+  const userRole = ((session.user as any)?.role as string) || '';
+  if (!learnerId) return apiError('Unauthorized', 401);
+
   try {
+    // Resolve assessment by ID or resourceId
+    let assignment = await assessmentService.getAssessment(id);
+    if (!assignment) {
+      assignment = await assessmentService.getAssessmentByResourceId(id);
+    }
+    if (!assignment) return apiError('Assignment not found', 404);
+
+    const courseId = await resolveCourseIdFromResource(assignment.resourceId);
+    if (!courseId) return apiError('Assignment not found', 404);
+
+    const hasAccess = await canAccessCourse(learnerId, userRole, courseId);
+    if (!hasAccess) return apiError('Forbidden', 403);
+
     const body = await req.json();
     const { fileR2Keys } = body;
 
@@ -22,18 +40,8 @@ export async function POST(
       return apiError('At least one uploaded file key (fileR2Keys) is required', 400);
     }
 
-    // Resolve assessment ID if resourceId was passed
-    let assessmentId = id;
-    const byResource = await assessmentService.getAssessmentByResourceId(id);
-    if (byResource) {
-      assessmentId = byResource.id;
-    }
-
-    const learnerId = (session.user as any)?.id as string;
-    if (!learnerId) return apiError('Unauthorized', 401);
-
     const submission = await assessmentService.submitAssignment({
-      assessmentId,
+      assessmentId: assignment.id,
       learnerId,
       fileR2Keys,
     });

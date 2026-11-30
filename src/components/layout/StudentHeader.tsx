@@ -1,9 +1,12 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
+import Link from 'next/link';
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { UserAvatar } from '@/components/ui/UserAvatar';
 import { NotificationDropdown } from '@/components/ui/NotificationDropdown';
+import { GlobalSearchModal } from '@/components/layout/GlobalSearchModal';
+import { Settings, LogOut } from 'lucide-react';
 import { useSession, signOut } from 'next-auth/react';
 
 interface StudentHeaderProps {
@@ -25,6 +28,7 @@ export default function StudentHeader({ onMenuClick, isCollapsed = false }: Stud
     .toUpperCase() || 'ST';
 
   const [showProfile, setShowProfile] = useState(false);
+  const [showSearch, setShowSearch] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -37,7 +41,19 @@ export default function StudentHeader({ onMenuClick, isCollapsed = false }: Stud
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
+        e.preventDefault();
+        setShowSearch(true);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
   return (
+    <>
     <header className={`flex justify-between items-center px-4 md:px-8 h-16 bg-white dark:bg-[#0A0A0A] border-b border-gray-200 dark:border-neutral-800 shadow-2xs fixed top-0 right-0 w-full z-40 transition-all duration-300 ${isCollapsed ? 'md:w-[calc(100%-4rem)]' : 'md:w-[calc(100%-14rem)]'}`}>
       
       {/* Mobile Menu Button & Search */}
@@ -53,8 +69,10 @@ export default function StudentHeader({ onMenuClick, isCollapsed = false }: Stud
         <div className="flex-1 relative hidden md:block">
           <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 dark:text-gray-500" style={{ fontSize: '20px' }}>search</span>
           <input 
-            className="w-full pl-10 pr-4 py-2 bg-gray-50 dark:bg-[#111113] rounded-md border border-gray-200 dark:border-neutral-800 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 outline-none transition-all text-sm text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-gray-600" 
-            placeholder="Search courses, tutors..." 
+            readOnly
+            onClick={() => setShowSearch(true)}
+            className="w-full pl-10 pr-4 py-2 bg-gray-50 dark:bg-[#111113] rounded-md border border-gray-200 dark:border-neutral-800 focus:border-blue-500 hover:border-gray-300 dark:hover:border-neutral-700 outline-none transition-all text-sm text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-gray-600 cursor-text" 
+            placeholder="Search courses, tutors... (Cmd+K)" 
             type="text"
           />
         </div>
@@ -116,10 +134,30 @@ export default function StudentHeader({ onMenuClick, isCollapsed = false }: Stud
                   </span>
                 </div>
               </div>
+              <div className="p-1.5 border-t border-gray-200 dark:border-gray-700/60">
+                <Link
+                  href="/student/settings"
+                  onClick={() => setShowProfile(false)}
+                  className="flex items-center gap-2.5 w-full px-3 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-white/5 rounded-lg transition-colors"
+                >
+                  <Settings className="w-4 h-4 text-gray-500 dark:text-gray-400" />
+                  Settings
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => signOut({ callbackUrl: '/login' })}
+                  className="flex items-center gap-2.5 w-full px-3 py-2 text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg transition-colors cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                  Sign Out
+                </button>
+              </div>
             </div>
           )}
         </div>
       </div>
     </header>
+    <GlobalSearchModal isOpen={showSearch} onClose={() => setShowSearch(false)} />
+    </>
   );
 }

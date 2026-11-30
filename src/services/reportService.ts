@@ -1,4 +1,5 @@
 import { reportRepository, ReportQueryFilters } from '@/repositories/reportRepository';
+import { isEducatorAssignedToCourse } from '@/lib/authz';
 import { generateStructuredWithGemini, isGeminiEnabled } from '@/lib/integrations/gemini';
 import { sendProgressReport } from '@/lib/email';
 import { config } from '@/config/unifiedConfig';
@@ -55,8 +56,13 @@ export const reportService = {
     const report = await reportRepository.findById(id, learnerId);
     if (!report) return { ok: false, code: 'not_found' };
 
-    if (viewer.role === 'owner' || viewer.role === 'admin' || viewer.role === 'educator') {
+    if (viewer.role === 'owner' || viewer.role === 'admin') {
       return { ok: true, report };
+    }
+
+    if (viewer.role === 'educator') {
+      const assigned = await isEducatorAssignedToCourse(viewer.userId, report.courseId);
+      return assigned ? { ok: true, report } : { ok: false, code: 'not_found' };
     }
 
     if (report.status !== 'sent') return { ok: false, code: 'not_found' };

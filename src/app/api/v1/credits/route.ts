@@ -2,10 +2,13 @@ import { type NextRequest } from 'next/server';
 import { requireAuth, apiSuccess, apiError } from '@/lib/api';
 import { creditService } from '@/services/creditService';
 import { adjustCreditSchema } from '@/validators/creditValidator';
+import { db } from '@/lib/drizzle';
+import { parentProfiles, courseEducators } from '@/db/schema';
+import { eq, and } from 'drizzle-orm';
 
 export async function GET(req: NextRequest) {
   const { session, error } = await requireAuth(['owner', 'admin', 'educator', 'learner', 'parent']);
-  if (error) return error;
+  if (error || !session?.user?.id) return error || apiError('Unauthorized', 401);
 
   const { searchParams } = new URL(req.url);
   const courseId = searchParams.get('courseId');
@@ -13,6 +16,36 @@ export async function GET(req: NextRequest) {
 
   if (!courseId) {
     return apiError('courseId is required', 400);
+  }
+
+  const role = (session.user as any).role as string;
+  const userId = session.user.id as string;
+
+  if (role === 'learner') {
+    if (!learnerId || learnerId !== userId) {
+      return apiError('Forbidden', 403);
+    }
+  } else if (role === 'parent') {
+    if (!learnerId) {
+      return apiError('Forbidden', 403);
+    }
+    const [parentLink] = await db
+      .select({ id: parentProfiles.id })
+      .from(parentProfiles)
+      .where(and(eq(parentProfiles.userId, userId), eq(parentProfiles.learnerId, learnerId)))
+      .limit(1);
+    if (!parentLink) {
+      return apiError('Forbidden', 403);
+    }
+  } else if (role === 'educator') {
+    const [assignment] = await db
+      .select({ id: courseEducators.id })
+      .from(courseEducators)
+      .where(and(eq(courseEducators.courseId, courseId), eq(courseEducators.educatorId, userId)))
+      .limit(1);
+    if (!assignment) {
+      return apiError('Forbidden', 403);
+    }
   }
 
   if (!learnerId) {

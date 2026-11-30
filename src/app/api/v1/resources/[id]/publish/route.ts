@@ -1,5 +1,6 @@
 import { type NextRequest } from 'next/server';
 import { requireAuth, apiSuccess, apiError } from '@/lib/api';
+import { canManageCourse, resolveCourseIdFromResource } from '@/lib/authz';
 import { assessmentService } from '@/services/assessmentService';
 
 // PATCH /api/v1/resources/[id]/publish
@@ -13,6 +14,15 @@ export async function PATCH(
 
   const { id } = await params;
   if (!id) return apiError('Resource ID is required', 400);
+
+  const userId = session!.user!.id as string;
+  const role = (session!.user as any).role as string;
+
+  const courseId = await resolveCourseIdFromResource(id);
+  if (!courseId) return apiError('Resource not found', 404);
+
+  const allowed = await canManageCourse(userId, role, courseId);
+  if (!allowed) return apiError('Forbidden', 403);
 
   try {
     const body = await req.json();

@@ -2,6 +2,7 @@ import { type NextRequest } from 'next/server';
 import { requireAuth, apiSuccess, apiError } from '@/lib/api';
 import { payoutService } from '@/services/payoutService';
 import { createPayoutSchema } from '@/validators/payoutValidator';
+import { PayoutValidationError } from '@/repositories/payoutRepository';
 
 export async function GET(req: NextRequest) {
   const { session, error } = await requireAuth(['owner', 'admin', 'educator']);
@@ -27,11 +28,19 @@ export async function POST(req: NextRequest) {
   const { session, error } = await requireAuth(['owner', 'admin']);
   if (error) return error;
 
-  const body = await req.json();
-  const parsed = createPayoutSchema.safeParse(body);
-  if (!parsed.success) return apiError(parsed.error.message);
+  try {
+    const body = await req.json();
+    const parsed = createPayoutSchema.safeParse(body);
+    if (!parsed.success) return apiError(parsed.error.message, 400);
 
-  const newPayout = await payoutService.createPayout(parsed.data, session!.user!.id as string);
+    const newPayout = await payoutService.createPayout(parsed.data, session!.user!.id as string);
 
-  return apiSuccess(newPayout, undefined, 201);
+    return apiSuccess(newPayout, undefined, 201);
+  } catch (err: any) {
+    if (err instanceof PayoutValidationError) {
+      return apiError(err.message, err.status);
+    }
+    console.error('[payouts] POST error:', err);
+    return apiError(err.message || 'Failed to create payout', 500);
+  }
 }

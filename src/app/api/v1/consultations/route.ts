@@ -2,6 +2,7 @@ import { type NextRequest } from 'next/server';
 import { requireAuth, apiSuccess, apiError } from '@/lib/api';
 import { consultationService } from '@/services/consultationService';
 import { createConsultationSchema } from '@/validators/consultationValidator';
+import { apiLimiter } from '@/middleware/rateLimiter';
 
 export async function GET(req: NextRequest) {
   const { session, error } = await requireAuth(['owner', 'admin']);
@@ -24,12 +25,28 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  // Public route — no auth required for submission from store page
-  const body = await req.json();
-  const parsed = createConsultationSchema.safeParse(body);
-  if (!parsed.success) return apiError(parsed.error.message);
+  // Public route — rate-limited to prevent spam
+  const ip =
+    req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+    req.headers.get('x-real-ip') ||
+    'anonymous';
+  const { success } = await apiLimiter.limit(`consultations:${ip}`);
+  if (!success) {
+    return apiError('Too many requests. Please try again later.', 429);
+  }
 
-  const consultation = await consultationService.createConsultation(parsed.data);
+  try {
+    const body = await req.json();
+    const parsed = createConsultationSchema.safeParse(body);
+    if (!parsed.success) return apiError(parsed.error.message, 400);
 
-  return apiSuccess(consultation, undefined, 201);
+    const consultation = await consultationService.createConsultation(parsed.data);
+    return apiSuccess(consultation, undefined, 201);
+  } catch (err: any) {
+    if (err?.message === 'Organization not found') {
+      return apiError('Invalid organization', 404);
+    }
+    console.error('[consultations] POST error:', err);
+    return apiError(err?.message || 'Failed to submit consultation request', 500);
+  }
 }

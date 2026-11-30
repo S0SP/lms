@@ -1,5 +1,6 @@
 import { type NextRequest } from 'next/server';
 import { requireAuth, apiSuccess, apiError } from '@/lib/api';
+import { canAccessCourse, canManageCourse, isAdmin } from '@/lib/authz';
 import { db } from '@/lib/drizzle';
 import { timelinePosts, timelineComments, polls, pollOptions, pollResponses, users } from '@/db/schema';
 import { eq, desc, inArray, sql, asc, and } from 'drizzle-orm';
@@ -13,30 +14,51 @@ export async function GET(
   if (error) return error;
 
   const currentUserId = session!.user!.id as string;
+  const role = (session!.user as any).role as string;
   const { id: courseId } = await params;
   if (!courseId) return apiError('Course ID is required', 400);
 
-  // 1. Fetch posts for course
-  const posts = await db
-    .select({
-      id: timelinePosts.id,
-      body: timelinePosts.bodyRichtext,
-      commentsDisabled: timelinePosts.commentsDisabled,
-      createdAt: timelinePosts.createdAt,
-      authorId: timelinePosts.authorId,
-      authorName: users.name,
-      authorAvatarUrl: users.avatarUrl,
-      authorRole: users.role,
-    })
-    .from(timelinePosts)
-    .leftJoin(users, eq(timelinePosts.authorId, users.id))
-    .where(eq(timelinePosts.courseId, courseId))
-    .orderBy(desc(timelinePosts.createdAt));
+  const allowed = await canAccessCourse(currentUserId, role, courseId);
+  if (!allowed) return apiError('Forbidden', 403);
 
+  const { searchParams } = new URL(req.url);
+  const rawPage = parseInt(searchParams.get('page') ?? '1', 10);
+  const rawLimit = parseInt(searchParams.get('limit') ?? '20', 10);
+  const page = Number.isFinite(rawPage) && rawPage >= 1 ? rawPage : 1;
+  const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(50, rawLimit) : 20;
+
+  const isPrivileged = isAdmin(role) || role === 'educator';
+
+  // 1. Fetch paginated posts for course + total count
+  const [posts, totalResult] = await Promise.all([
+    db
+      .select({
+        id: timelinePosts.id,
+        body: timelinePosts.bodyRichtext,
+        commentsDisabled: timelinePosts.commentsDisabled,
+        createdAt: timelinePosts.createdAt,
+        authorId: timelinePosts.authorId,
+        authorName: users.name,
+        authorAvatarUrl: users.avatarUrl,
+        authorRole: users.role,
+      })
+      .from(timelinePosts)
+      .leftJoin(users, eq(timelinePosts.authorId, users.id))
+      .where(eq(timelinePosts.courseId, courseId))
+      .orderBy(desc(timelinePosts.createdAt))
+      .limit(limit)
+      .offset((page - 1) * limit),
+    db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(timelinePosts)
+      .where(eq(timelinePosts.courseId, courseId)),
+  ]);
+
+  const total = totalResult[0]?.count ?? 0;
   const postIds = posts.map((p) => p.id);
 
   // 2. Fetch comments if any posts exist
-  let commentsByPostId: Record<string, any[]> = {};
+  const commentsByPostId: Record<string, any[]> = {};
   if (postIds.length > 0) {
     const rawComments = await db
       .select({
@@ -62,7 +84,7 @@ export async function GET(
   }
 
   // 3. Fetch Polls & Options for posts
-  let pollsByPostId: Record<string, any> = {};
+  const pollsByPostId: Record<string, any> = {};
   if (postIds.length > 0) {
     const pollRows = await db
       .select()
@@ -80,7 +102,7 @@ export async function GET(
       const optionIds = optionsRows.map((o) => o.id);
 
       // Get votes per option
-      let voteCounts: Record<string, number> = {};
+      const voteCounts: Record<string, number> = {};
       const userVotesByOptionId = new Set<string>();
 
       if (optionIds.length > 0) {
@@ -110,15 +132,13 @@ export async function GET(
       for (const p of pollRows) {
         const thisPollOptions = optionsRows.filter((o) => o.pollId === p.id);
         const userVotedForThisPoll = thisPollOptions.find((o) => userVotesByOptionId.has(o.id))?.id || null;
+        const hasVoted = userVotedForThisPoll !== null;
+        const canSeeResults = isPrivileged || p.showResultsImmediately;
+        const canSeeCorrect = isPrivileged || hasVoted;
 
-        const pOptions = thisPollOptions.map((o) => ({
-          id: o.id,
-          body: o.body,
-          isCorrect: o.isCorrect,
-          votes: voteCounts[o.id] || 0,
-        }));
-
-        const totalVotes = pOptions.reduce((acc, curr) => acc + curr.votes, 0);
+        const totalVotes = canSeeResults
+          ? thisPollOptions.reduce((acc, curr) => acc + (voteCounts[curr.id] || 0), 0)
+          : undefined;
         const postMatching = posts.find((pt) => pt.id === p.postId);
 
         pollsByPostId[p.postId] = {
@@ -127,11 +147,21 @@ export async function GET(
           isQuizMode: p.isQuizMode,
           showResultsImmediately: p.showResultsImmediately,
           userVotedOptionId: userVotedForThisPoll,
-          totalVotes,
-          options: pOptions.map((o) => ({
-            ...o,
-            pct: totalVotes > 0 ? Math.round((o.votes / totalVotes) * 100) : 0,
-          })),
+          ...(canSeeResults ? { totalVotes } : {}),
+          options: thisPollOptions.map((o) => {
+            const votes = voteCounts[o.id] || 0;
+            return {
+              id: o.id,
+              body: o.body,
+              ...(canSeeCorrect ? { isCorrect: o.isCorrect } : {}),
+              ...(canSeeResults
+                ? {
+                    votes,
+                    pct: totalVotes && totalVotes > 0 ? Math.round((votes / totalVotes) * 100) : 0,
+                  }
+                : {}),
+            };
+          }),
         };
       }
     }
@@ -162,7 +192,7 @@ export async function GET(
     };
   });
 
-  return apiSuccess(enrichedPosts);
+  return apiSuccess(enrichedPosts, { total, page, perPage: limit });
 }
 
 // POST /api/v1/courses/[id]/timeline
@@ -177,7 +207,20 @@ export async function POST(
   if (!courseId) return apiError('Course ID is required', 400);
 
   const userId = session!.user!.id as string;
+  const role = (session!.user as any).role as string;
+
+  const canAccess = await canAccessCourse(userId, role, courseId);
+  if (!canAccess) return apiError('Forbidden', 403);
+
   const body = await req.json();
+  const isManager = await canManageCourse(userId, role, courseId);
+
+  // Restrict poll / quiz / announcement / chit-chat creation to course managers
+  if (body.isPoll || body.isQuizMode || body.isAnnouncement || body.isChitChat) {
+    if (!isManager) {
+      return apiError('Forbidden: only course educators or admins can create polls, quizzes, or announcements', 403);
+    }
+  }
 
   // Mode 1: Poll / Quiz creation
   if (body.isPoll) {
@@ -188,46 +231,50 @@ export async function POST(
       return apiError('At least 2 options are required', 400);
     }
 
-    const [newPost] = await db
-      .insert(timelinePosts)
-      .values({
-        courseId,
-        authorId: userId,
-        bodyRichtext: body.question.trim(),
-        commentsDisabled: !!body.commentsDisabled,
-      })
-      .returning();
-
-    const [newPoll] = await db
-      .insert(polls)
-      .values({
-        postId: newPost.id,
-        isQuizMode: !!body.isQuizMode,
-        showResultsImmediately: body.showResultsImmediately !== false,
-      })
-      .returning();
-
-    const insertedOptions = [];
-    for (let i = 0; i < body.options.length; i++) {
-      const opt = body.options[i];
-      const optBody = typeof opt === 'string' ? opt : opt.text;
-      const isCorrect = typeof opt === 'object' ? !!opt.isCorrect : false;
-
-      const [insOpt] = await db
-        .insert(pollOptions)
+    const { newPost, newPoll, insertedOptions } = await db.transaction(async (tx) => {
+      const [createdPost] = await tx
+        .insert(timelinePosts)
         .values({
-          pollId: newPoll.id,
-          body: optBody,
-          isCorrect,
-          sortOrder: i,
+          courseId,
+          authorId: userId,
+          bodyRichtext: body.question.trim(),
+          commentsDisabled: !!body.commentsDisabled,
         })
         .returning();
-      insertedOptions.push({
-        ...insOpt,
-        votes: 0,
-        pct: 0,
-      });
-    }
+
+      const [createdPoll] = await tx
+        .insert(polls)
+        .values({
+          postId: createdPost.id,
+          isQuizMode: !!body.isQuizMode,
+          showResultsImmediately: body.showResultsImmediately !== false,
+        })
+        .returning();
+
+      const opts = [];
+      for (let i = 0; i < body.options.length; i++) {
+        const opt = body.options[i];
+        const optBody = typeof opt === 'string' ? opt : opt.text;
+        const isCorrect = typeof opt === 'object' ? !!opt.isCorrect : false;
+
+        const [insOpt] = await tx
+          .insert(pollOptions)
+          .values({
+            pollId: createdPoll.id,
+            body: optBody,
+            isCorrect,
+            sortOrder: i,
+          })
+          .returning();
+        opts.push({
+          ...insOpt,
+          votes: 0,
+          pct: 0,
+        });
+      }
+
+      return { newPost: createdPost, newPoll: createdPoll, insertedOptions: opts };
+    });
 
     const [author] = await db
       .select({ name: users.name, avatarUrl: users.avatarUrl, role: users.role })
@@ -321,7 +368,7 @@ export async function POST(
       courseId,
       authorId: userId,
       bodyRichtext: body.body.trim(),
-      commentsDisabled: !!body.commentsDisabled,
+      commentsDisabled: isManager ? !!body.commentsDisabled : false,
     })
     .returning();
 

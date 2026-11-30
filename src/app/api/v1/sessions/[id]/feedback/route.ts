@@ -50,10 +50,18 @@ export async function POST(req: NextRequest, { params }: Params) {
 
 // GET /api/v1/sessions/[id]/feedback — view submitted feedback
 export async function GET(req: NextRequest, { params }: Params) {
-  const { session, error } = await requireAuth(['owner', 'admin', 'educator', 'learner', 'parent']);
+  const { session, error } = await requireAuth(['owner', 'admin', 'educator']);
   if (error) return error;
 
   const { id: sessionId } = await params;
+  const role = (session!.user as any).role as string;
+  const userId = session!.user!.id as string;
+
+  const sess = await sessionService.getSessionById(sessionId);
+  if (!sess) return apiError('Session not found', 404);
+  if (role === 'educator' && sess.educatorId !== userId) {
+    return apiError('Forbidden', 403);
+  }
 
   const fb = await sessionService.getSessionFeedback(sessionId);
 

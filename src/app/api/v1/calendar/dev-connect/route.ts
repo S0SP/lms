@@ -1,10 +1,15 @@
 import { type NextRequest } from 'next/server';
 import { requireAuth, apiSuccess, apiError } from '@/lib/api';
+import { config } from '@/config/unifiedConfig';
 import { db } from '@/lib/drizzle';
 import { googleCalendarTokens } from '@/db/schema';
 import { encryptToken } from '@/lib/integrations/googleCalendar';
 
 export async function POST(req: NextRequest) {
+  if (config.isProd) {
+    return apiError('Not found', 404);
+  }
+
   const { session, error } = await requireAuth(['owner', 'admin', 'educator']);
   if (error) return error;
 

@@ -9,6 +9,7 @@ import {
   numeric,
   jsonb,
   index,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import { courses } from './courses';
 import { users } from './users';
@@ -97,6 +98,7 @@ export const sessionAttendees = pgTable(
     index('session_attendees_session_idx').on(t.sessionId),
     index('session_attendees_learner_idx').on(t.learnerId),
     index('session_attendees_attended_idx').on(t.attended),
+    uniqueIndex('session_attendees_session_learner_uq').on(t.sessionId, t.learnerId),
   ],
 );
 
@@ -136,6 +138,7 @@ export const sessionReports = pgTable(
   (t) => [
     index('session_reports_session_idx').on(t.sessionId),
     index('session_reports_learner_idx').on(t.learnerId),
+    uniqueIndex('session_reports_session_learner_uq').on(t.sessionId, t.learnerId),
   ],
 );
 

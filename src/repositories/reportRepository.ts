@@ -4,6 +4,9 @@ import {
   users,
   learnerProfiles,
   courses,
+  courseEducators,
+  contentSections,
+  contentResources,
   sessions,
   sessionAttendees,
   sessionFeedback,
@@ -278,8 +281,37 @@ export const reportRepository = {
   /**
    * Students ordered alphabetically for the Super Admin generation form.
    * Includes profile, grade, board, and active enrolled courses.
+   * When `educatorId` is provided, scopes to learners and courses assigned to that educator.
    */
-  async listStudentsForReportGeneration() {
+  async listStudentsForReportGeneration(educatorId?: string) {
+    let allowedCourseIds: string[] | null = null;
+    let allowedLearnerIds: string[] | null = null;
+
+    if (educatorId) {
+      const assignedCourses = await db
+        .select({ courseId: courseEducators.courseId })
+        .from(courseEducators)
+        .where(eq(courseEducators.educatorId, educatorId))
+        .limit(200);
+
+      allowedCourseIds = assignedCourses.map((c) => c.courseId);
+      if (allowedCourseIds.length === 0) return [];
+
+      const enrolledLearners = await db
+        .select({ learnerId: courseEnrollments.learnerId })
+        .from(courseEnrollments)
+        .where(
+          and(
+            inArray(courseEnrollments.courseId, allowedCourseIds),
+            eq(courseEnrollments.status, 'active'),
+          ),
+        )
+        .limit(1000);
+
+      allowedLearnerIds = [...new Set(enrolledLearners.map((e) => e.learnerId))];
+      if (allowedLearnerIds.length === 0) return [];
+    }
+
     const learners = await db
       .select({
         id: users.id,
@@ -290,8 +322,15 @@ export const reportRepository = {
         board: sql<string | null>`(SELECT board FROM learner_profiles WHERE user_id = ${users.id})`,
       })
       .from(users)
-      .where(and(eq(users.role, 'learner'), eq(users.isActive, true)))
-      .orderBy(users.name);
+      .where(
+        and(
+          eq(users.role, 'learner'),
+          eq(users.isActive, true),
+          allowedLearnerIds ? inArray(users.id, allowedLearnerIds) : undefined,
+        ),
+      )
+      .orderBy(users.name)
+      .limit(500);
 
     if (learners.length === 0) return [];
 
@@ -309,8 +348,10 @@ export const reportRepository = {
         and(
           inArray(courseEnrollments.learnerId, learnerIds),
           eq(courseEnrollments.status, 'active'),
+          allowedCourseIds ? inArray(courseEnrollments.courseId, allowedCourseIds) : undefined,
         ),
-      );
+      )
+      .limit(2000);
 
     const enrollmentMap = new Map<string, Array<{ id: string; name: string; type: string | null }>>();
     for (const e of enrollments) {
@@ -437,8 +478,11 @@ export const reportRepository = {
 
     if (!learnerRows[0] || !courseRows[0]) return null;
 
-    // 1. Build session filter: either explicit selectedSessionIds or sessions in date range
-    const sessionConditions = [eq(sessionAttendees.learnerId, learnerId)];
+    // 1. Build session filter: scoped to courseId, either explicit selectedSessionIds or sessions in date range
+    const sessionConditions = [
+      eq(sessionAttendees.learnerId, learnerId),
+      eq(sessions.courseId, courseId),
+    ];
     if (selectedSessionIds && selectedSessionIds.length > 0) {
       sessionConditions.push(inArray(sessions.id, selectedSessionIds));
     } else {
@@ -470,7 +514,8 @@ export const reportRepository = {
       .innerJoin(sessionAttendees, eq(sessionAttendees.sessionId, sessions.id))
       .leftJoin(sessionFeedback, eq(sessionFeedback.sessionId, sessions.id))
       .where(and(...sessionConditions))
-      .orderBy(sessions.scheduledAt);
+      .orderBy(sessions.scheduledAt)
+      .limit(200);
 
     // 2. Attendance totals for the sessions (from Zoom webhooks)
     const sessionIds = periodSessions.map((s) => s.id);
@@ -503,7 +548,8 @@ export const reportRepository = {
           gte(confidentialFeedbackEducator.createdAt, periodStart),
           lt(confidentialFeedbackEducator.createdAt, periodEnd),
         ),
-      );
+      )
+      .limit(100);
 
     // 4. Parent notes and learner feedback
     const parentLearnerNotes = await db
@@ -519,9 +565,10 @@ export const reportRepository = {
           gte(confidentialFeedbackLearner.createdAt, periodStart),
           lt(confidentialFeedbackLearner.createdAt, periodEnd),
         ),
-      );
+      )
+      .limit(100);
 
-    // 5. Assignments submitted & scored
+    // 5. Assignments submitted & scored (scoped to the target course)
     const submissions = await db
       .select({
         id: assessmentSubmissions.id,
@@ -535,14 +582,18 @@ export const reportRepository = {
       })
       .from(assessmentSubmissions)
       .innerJoin(assessments, eq(assessmentSubmissions.assessmentId, assessments.id))
+      .innerJoin(contentResources, eq(assessments.resourceId, contentResources.id))
+      .innerJoin(contentSections, eq(contentResources.sectionId, contentSections.id))
       .where(
         and(
           eq(assessmentSubmissions.learnerId, learnerId),
+          eq(contentSections.courseId, courseId),
           gte(assessmentSubmissions.submittedAt, periodStart),
           lte(assessmentSubmissions.submittedAt, periodEnd),
         ),
       )
-      .orderBy(desc(assessmentSubmissions.submittedAt));
+      .orderBy(desc(assessmentSubmissions.submittedAt))
+      .limit(200);
 
     // 6. Credit balance for the course
     const [credit] = await db
@@ -555,7 +606,8 @@ export const reportRepository = {
     const parents = await db
       .select({ name: parentProfiles.name, email: parentProfiles.email })
       .from(parentProfiles)
-      .where(eq(parentProfiles.learnerId, learnerId));
+      .where(eq(parentProfiles.learnerId, learnerId))
+      .limit(20);
 
     const completed = periodSessions.filter((s) => s.status === 'completed').length;
     const noShows = periodSessions.filter((s) => s.status === 'no_show').length;
@@ -713,7 +765,8 @@ export const reportRepository = {
       db
         .select({ name: parentProfiles.name, email: parentProfiles.email })
         .from(parentProfiles)
-        .where(eq(parentProfiles.learnerId, learnerId)),
+        .where(eq(parentProfiles.learnerId, learnerId))
+        .limit(20),
     ]);
 
     return {

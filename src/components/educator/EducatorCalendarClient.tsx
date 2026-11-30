@@ -171,6 +171,8 @@ export function EducatorCalendarClient({
   const [detailModalSession, setDetailModalSession] = useState<CalendarSession | null>(null);
   const [recordingModalSession, setRecordingModalSession] = useState<CalendarSession | null>(null);
   const [recordingData, setRecordingData] = useState<{ playUrl?: string; downloadUrl?: string; duration?: number } | null>(null);
+  const [isLoadingRecording, setIsLoadingRecording] = useState(false);
+  const [recordingError, setRecordingError] = useState<string | null>(null);
 
   // Session Notes & Detail Drawer / Modal state ("s=note thing")
   const [selectedSession, setSelectedSession] = useState<CalendarSession | null>(null);
@@ -182,23 +184,35 @@ export function EducatorCalendarClient({
   useEffect(() => {
     if (!recordingModalSession) {
       setRecordingData(null);
+      setRecordingError(null);
+      setIsLoadingRecording(false);
       return;
     }
 
     let isMounted = true;
+    setIsLoadingRecording(true);
+    setRecordingError(null);
+    setRecordingData(null);
+
     fetch(`/api/v1/sessions/${recordingModalSession.id}/recording`)
       .then((res) => res.json())
       .then((json) => {
-        if (isMounted && json.success && json.data) {
+        if (!isMounted) return;
+        if (json.success && json.data?.playUrl) {
           setRecordingData(json.data);
+        } else {
+          setRecordingError(json?.error || json?.message || 'No cloud recording is available for this session yet.');
         }
       })
       .catch(() => {
         if (isMounted) {
-          setRecordingData({
-            playUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
-            duration: recordingModalSession.durationMin || 60,
-          });
+          setRecordingData(null);
+          setRecordingError('Unable to load the session recording. Please try again later.');
+        }
+      })
+      .finally(() => {
+        if (isMounted) {
+          setIsLoadingRecording(false);
         }
       });
 
@@ -696,8 +710,9 @@ export function EducatorCalendarClient({
     }
   };
 
-  // Seed sample schedule helper for testing
+  // Seed sample schedule helper for testing (development only)
   const handleSeedSampleSchedule = () => {
+    if (process.env.NODE_ENV !== 'development') return;
     const sampleTitles = [
       'Aarav-IG-G-6-Unbound',
       'Smaran Consultation',
@@ -1543,6 +1558,8 @@ export function EducatorCalendarClient({
           durationMin={recordingModalSession.durationMin}
           scheduledAt={recordingModalSession.scheduledAt}
           educatorName={educatorName || 'Educator'}
+          isLoading={isLoadingRecording}
+          error={recordingError}
         />
       )}
 

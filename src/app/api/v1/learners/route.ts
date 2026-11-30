@@ -11,11 +11,13 @@ export async function GET(req: NextRequest) {
   if (error) return error;
 
   const { searchParams } = new URL(req.url);
+  const role = (session!.user as any).role as string;
 
   const result = await learnerService.getLearners({
     q: searchParams.get('q') ?? '',
     page: Math.max(1, parseInt(searchParams.get('page') ?? '1')),
-    perPage: Math.min(100, parseInt(searchParams.get('perPage') ?? '20'))
+    perPage: Math.min(100, parseInt(searchParams.get('perPage') ?? '20')),
+    educatorId: role === 'educator' ? session!.user!.id : undefined,
   });
 
   return apiSuccess(result.learners, {

@@ -31,6 +31,7 @@ export interface SubmitAssessmentParams {
 
 export interface GradeAssessmentParams {
   submissionId: string;
+  assessmentId?: string;
   gradedBy: string;
   totalScore: number;
   feedback?: string;
@@ -185,6 +186,9 @@ export const assessmentRepository = {
 
       let submission;
       if (existing) {
+        if (existing.gradedAt !== null || existing.totalScore !== null) {
+          throw new Error('Cannot overwrite a submission that has already been graded');
+        }
         // Update submission with new files
         const [updated] = await tx
           .update(assessmentSubmissions)
@@ -316,6 +320,60 @@ export const assessmentRepository = {
 
   async gradeSubmission(data: GradeAssessmentParams) {
     return await db.transaction(async (tx) => {
+      const [existingSub] = await tx
+        .select({
+          id: assessmentSubmissions.id,
+          assessmentId: assessmentSubmissions.assessmentId,
+          learnerId: assessmentSubmissions.learnerId,
+        })
+        .from(assessmentSubmissions)
+        .where(eq(assessmentSubmissions.id, data.submissionId))
+        .limit(1);
+
+      if (!existingSub) throw new Error('Submission not found');
+      if (data.assessmentId && existingSub.assessmentId !== data.assessmentId) {
+        throw new Error('Submission does not belong to this assignment');
+      }
+
+      const [assessment] = await tx
+        .select({
+          id: assessments.id,
+          resourceId: assessments.resourceId,
+          maxMarks: assessments.maxMarks,
+        })
+        .from(assessments)
+        .where(eq(assessments.id, existingSub.assessmentId))
+        .limit(1);
+
+      if (!assessment) throw new Error('Assessment not found');
+
+      const maxMarks = Number(assessment.maxMarks);
+      if (!Number.isFinite(data.totalScore) || data.totalScore < 0 || data.totalScore > maxMarks) {
+        throw new Error(`Total score must be between 0 and ${maxMarks}`);
+      }
+
+      if (data.criteriaScores && data.criteriaScores.length > 0) {
+        const criteriaRows = await tx
+          .select({
+            id: assessmentCriteria.id,
+            maxMarks: assessmentCriteria.maxMarks,
+          })
+          .from(assessmentCriteria)
+          .where(eq(assessmentCriteria.assessmentId, existingSub.assessmentId));
+
+        const criteriaMap = new Map(criteriaRows.map((c) => [c.id, Number(c.maxMarks)]));
+
+        for (const c of data.criteriaScores) {
+          const critMax = criteriaMap.get(c.criterionId);
+          if (critMax === undefined) {
+            throw new Error(`Criterion ${c.criterionId} does not belong to this assessment`);
+          }
+          if (!Number.isFinite(c.marksAwarded) || c.marksAwarded < 0 || c.marksAwarded > critMax) {
+            throw new Error(`Marks for criterion ${c.criterionId} must be between 0 and ${critMax}`);
+          }
+        }
+      }
+
       const [updated] = await tx
         .update(assessmentSubmissions)
         .set({
@@ -346,31 +404,23 @@ export const assessmentRepository = {
       }
 
       // Mark learner progress as 100% complete
-      const [assessment] = await tx
-        .select({ resourceId: assessments.resourceId })
-        .from(assessments)
-        .where(eq(assessments.id, updated.assessmentId))
-        .limit(1);
-
-      if (assessment) {
-        await tx
-          .insert(learnerContentProgress)
-          .values({
-            resourceId: assessment.resourceId,
-            learnerId: updated.learnerId,
+      await tx
+        .insert(learnerContentProgress)
+        .values({
+          resourceId: assessment.resourceId,
+          learnerId: updated.learnerId,
+          progressPct: '100',
+          completedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: [learnerContentProgress.resourceId, learnerContentProgress.learnerId],
+          set: {
             progressPct: '100',
             completedAt: new Date(),
             updatedAt: new Date(),
-          })
-          .onConflictDoUpdate({
-            target: [learnerContentProgress.resourceId, learnerContentProgress.learnerId],
-            set: {
-              progressPct: '100',
-              completedAt: new Date(),
-              updatedAt: new Date(),
-            },
-          });
-      }
+          },
+        });
 
       return {
         ...updated,

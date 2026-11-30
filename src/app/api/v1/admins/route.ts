@@ -1,4 +1,5 @@
 import { type NextRequest } from 'next/server';
+import crypto from 'node:crypto';
 import { requireAuth, apiSuccess, apiError } from '@/lib/api';
 import { db } from '@/lib/drizzle';
 import { users, orgs } from '@/db/schema';
@@ -77,7 +78,7 @@ export async function POST(req: NextRequest) {
       return apiError('A user with this email already exists', 409);
     }
 
-    const tempPassword = Math.random().toString(36).slice(-12);
+    const tempPassword = crypto.randomBytes(16).toString('base64url');
     const passwordHash = await hash(tempPassword);
 
     const [newUser] = await db

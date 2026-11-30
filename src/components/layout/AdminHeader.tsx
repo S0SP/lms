@@ -5,6 +5,8 @@ import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { UserAvatar } from '@/components/ui/UserAvatar';
 import { NotificationDropdown } from '@/components/ui/NotificationDropdown';
 import { GlobalSearchModal } from '@/components/layout/GlobalSearchModal';
+import Link from 'next/link';
+import { Settings, LogOut } from 'lucide-react';
 import { useSession, signOut } from 'next-auth/react';
 
 interface AdminHeaderProps {
@@ -131,6 +133,27 @@ export default function AdminHeader({ onMenuClick, isCollapsed = false }: AdminH
                     {((session?.user as any)?.role || 'admin')}
                   </span>
                 </div>
+              </div>
+              <div className="p-1.5 border-t border-gray-200 dark:border-gray-700/60 bg-white dark:bg-[#1E2535] space-y-0.5">
+                <Link
+                  href="/admin/settings"
+                  onClick={() => setShowProfile(false)}
+                  className="flex items-center gap-2.5 w-full px-3 py-2 text-xs font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-white/5 rounded-lg transition-colors"
+                >
+                  <Settings className="w-4 h-4 text-gray-400 dark:text-gray-500" />
+                  <span>Settings</span>
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowProfile(false);
+                    signOut({ callbackUrl: '/login' });
+                  }}
+                  className="flex items-center gap-2.5 w-full px-3 py-2 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-lg transition-colors cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>Sign Out</span>
+                </button>
               </div>
             </div>
           )}

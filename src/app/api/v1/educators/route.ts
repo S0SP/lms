@@ -11,6 +11,7 @@ export async function GET(req: NextRequest) {
   if (error) return error;
 
   const { searchParams } = new URL(req.url);
+  const role = (session!.user as any).role as string;
 
   const result = await educatorService.getEducators({
     q: searchParams.get('q') ?? '',
@@ -18,7 +19,13 @@ export async function GET(req: NextRequest) {
     perPage: Math.min(100, parseInt(searchParams.get('perPage') ?? '20'))
   });
 
-  return apiSuccess(result.educators, {
+  // Restrict sensitive fields (email, phone, payoutDefaultRate, payoutCurrency, zoomUserId) for non-admin callers
+  const educators =
+    role === 'educator'
+      ? result.educators.map(({ email: _e, phone: _p, payoutDefaultRate: _r, payoutCurrency: _c, zoomUserId: _z, ...pub }) => pub)
+      : result.educators;
+
+  return apiSuccess(educators, {
     total: result.total,
     page: result.page,
     perPage: result.perPage,

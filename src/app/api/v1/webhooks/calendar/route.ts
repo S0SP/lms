@@ -24,7 +24,7 @@ export async function POST(req: NextRequest) {
       .where(eq(googleCalendarChannels.channelId, channelId))
       .limit(1);
 
-    if (channel && tokenUuid && channel.tokenUuid !== tokenUuid) {
+    if (!channel || !tokenUuid || channel.tokenUuid !== tokenUuid) {
       return new Response('Invalid channel token', { status: 401 });
     }
 

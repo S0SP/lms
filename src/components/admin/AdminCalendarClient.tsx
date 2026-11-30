@@ -145,6 +145,8 @@ export function AdminCalendarClient({ sessions: initialSessions }: Props) {
   const [detailModalSession, setDetailModalSession] = useState<AdminCalendarSession | null>(null);
   const [recordingModalSession, setRecordingModalSession] = useState<AdminCalendarSession | null>(null);
   const [recordingData, setRecordingData] = useState<{ playUrl?: string; downloadUrl?: string; duration?: number } | null>(null);
+  const [isLoadingRecording, setIsLoadingRecording] = useState(false);
+  const [recordingError, setRecordingError] = useState<string | null>(null);
 
   // Session Notes & Edit Drawer
   const [selectedSessionForEdit, setSelectedSessionForEdit] = useState<AdminCalendarSession | null>(null);
@@ -158,24 +160,35 @@ export function AdminCalendarClient({ sessions: initialSessions }: Props) {
   useEffect(() => {
     if (!recordingModalSession) {
       setRecordingData(null);
+      setRecordingError(null);
+      setIsLoadingRecording(false);
       return;
     }
 
     let isMounted = true;
+    setIsLoadingRecording(true);
+    setRecordingError(null);
+    setRecordingData(null);
+
     fetch(`/api/v1/sessions/${recordingModalSession.id}/recording`)
       .then((res) => res.json())
       .then((json) => {
-        if (isMounted && json.success && json.data) {
+        if (!isMounted) return;
+        if (json.success && json.data?.playUrl) {
           setRecordingData(json.data);
+        } else {
+          setRecordingError(json?.error || json?.message || 'No cloud recording is available for this session yet.');
         }
       })
       .catch(() => {
-        // Fallback default stream
         if (isMounted) {
-          setRecordingData({
-            playUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
-            duration: recordingModalSession.durationMin || 60,
-          });
+          setRecordingData(null);
+          setRecordingError('Unable to load the session recording. Please try again later.');
+        }
+      })
+      .finally(() => {
+        if (isMounted) {
+          setIsLoadingRecording(false);
         }
       });
 
@@ -950,6 +963,8 @@ export function AdminCalendarClient({ sessions: initialSessions }: Props) {
           durationMin={recordingModalSession.durationMin}
           scheduledAt={recordingModalSession.scheduledAt}
           educatorName={recordingModalSession.educatorName}
+          isLoading={isLoadingRecording}
+          error={recordingError}
         />
       )}
 

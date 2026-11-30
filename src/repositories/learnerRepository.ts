@@ -1,6 +1,7 @@
+import crypto from 'node:crypto';
 import { db } from '@/lib/drizzle';
-import { users, learnerProfiles, parentProfiles, tags, learnerTags } from '@/db/schema';
-import { eq, ilike, or, and, desc, sql } from 'drizzle-orm';
+import { users, learnerProfiles, parentProfiles, tags, learnerTags, courseEnrollments, courseEducators } from '@/db/schema';
+import { eq, ilike, or, and, desc, sql, inArray } from 'drizzle-orm';
 import { hash } from '@node-rs/argon2';
 import { z } from 'zod';
 import { createLearnerSchema } from '@/validators/learnerValidator';
@@ -9,6 +10,7 @@ export interface LearnerQueryFilters {
   q?: string;
   page?: number;
   perPage?: number;
+  educatorId?: string;
 }
 
 export const learnerRepository = {
@@ -17,10 +19,28 @@ export const learnerRepository = {
     const page = filters.page || 1;
     const perPage = filters.perPage || 20;
 
-    const baseWhere = eq(users.role, 'learner');
-    const searchWhere = q
-      ? and(baseWhere, or(ilike(users.name, `%${q}%`), ilike(users.email, `%${q}%`), ilike(users.phone ?? sql`''`, `%${q}%`)))
-      : baseWhere;
+    const conditions = [eq(users.role, 'learner')];
+
+    if (filters.educatorId) {
+      conditions.push(
+        inArray(
+          users.id,
+          db
+            .select({ learnerId: courseEnrollments.learnerId })
+            .from(courseEnrollments)
+            .innerJoin(courseEducators, eq(courseEnrollments.courseId, courseEducators.courseId))
+            .where(eq(courseEducators.educatorId, filters.educatorId)),
+        ),
+      );
+    }
+
+    if (q) {
+      conditions.push(
+        or(ilike(users.name, `%${q}%`), ilike(users.email, `%${q}%`), ilike(users.phone ?? sql`''`, `%${q}%`))!,
+      );
+    }
+
+    const searchWhere = and(...conditions);
 
     const [learnersResult, totalResult] = await Promise.all([
       db
@@ -83,68 +103,13 @@ export const learnerRepository = {
       .limit(1);
 
     if (existing) {
-      // If user already exists as an educator or other role, convert/add them as a learner!
-      // "or lets say i add any educator as a learner then a pin based login system will be used"
-      return await db.transaction(async (tx) => {
-        const loginPin = data.loginPin || existing.loginPin || Math.floor(1000 + Math.random() * 9000).toString();
-        const tempPassword = Math.random().toString(36).slice(-10);
-
-        const [updatedUser] = await tx
-          .update(users)
-          .set({
-            role: 'learner',
-            loginPin,
-            phone: data.phone || existing.phone,
-            name: data.name || existing.name,
-            updatedAt: new Date(),
-          })
-          .where(eq(users.id, existing.id))
-          .returning({ id: users.id, email: users.email, name: users.name, phone: users.phone, loginPin: users.loginPin });
-
-        // Upsert learner profile
-        const [profile] = await tx
-          .select({ userId: learnerProfiles.userId })
-          .from(learnerProfiles)
-          .where(eq(learnerProfiles.userId, existing.id))
-          .limit(1);
-
-        if (profile) {
-          await tx
-            .update(learnerProfiles)
-            .set({
-              board: data.board,
-              grade: data.grade,
-              dob: data.dob ? new Date(data.dob) : undefined,
-              privateNote: computedPrivateNote || undefined,
-              updatedAt: new Date(),
-            })
-            .where(eq(learnerProfiles.userId, existing.id));
-        } else {
-          await tx.insert(learnerProfiles).values({
-            userId: existing.id,
-            board: data.board,
-            grade: data.grade,
-            dob: data.dob ? new Date(data.dob) : undefined,
-            privateNote: computedPrivateNote || undefined,
-          });
-        }
-
-        if (data.parentEmail) {
-          await tx.insert(parentProfiles).values({
-            learnerId: existing.id,
-            name: data.parentName ?? 'Parent',
-            email: data.parentEmail.toLowerCase().trim(),
-            phone: data.parentPhone,
-          });
-        }
-
-        return { ...updatedUser, tempPassword, loginPin };
-      });
+      throw new Error('A user with this email already exists.');
     }
 
     return await db.transaction(async (tx) => {
-      const loginPin = data.loginPin || Math.floor(1000 + Math.random() * 9000).toString();
-      const tempPassword = Math.random().toString(36).slice(-10);
+      const rawPin = data.loginPin || crypto.randomInt(1000, 10000).toString();
+      const loginPinHash = await hash(rawPin);
+      const tempPassword = crypto.randomBytes(16).toString('base64url');
       const passwordHash = await hash(tempPassword);
 
       const [newUser] = await tx
@@ -155,10 +120,10 @@ export const learnerRepository = {
           email: lowerEmail,
           phone: data.phone,
           role: 'learner',
-          loginPin,
+          loginPin: loginPinHash,
           passwordHash,
         })
-        .returning({ id: users.id, email: users.email, name: users.name, phone: users.phone, loginPin: users.loginPin });
+        .returning({ id: users.id, email: users.email, name: users.name, phone: users.phone });
 
       if (!newUser) throw new Error('Failed to create user');
 
@@ -216,7 +181,7 @@ export const learnerRepository = {
         }
       }
 
-      return { ...newUser, tempPassword, loginPin };
+      return { ...newUser, tempPassword, loginPin: rawPin };
     });
   },
 

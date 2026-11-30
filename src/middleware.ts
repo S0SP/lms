@@ -28,17 +28,16 @@ const PUBLIC_PATHS = [
   '/favicon.ico',
   '/logos',
   '/uploads',
-  '/api/v1/uploads/local',
   '/api/v1/store',
 ];
 
 export default auth((req: NextRequest & { auth: any }) => {
   const { pathname } = req.nextUrl;
   const session = req.auth;
-  const userRole = (session?.user as any)?.role || 'learner';
+  const userRole = (session?.user as any)?.role as string | undefined;
 
   // If user is ALREADY logged in and lands on /login or /, redirect to their portal home
-  if (session?.user && (pathname === '/login' || pathname === '/')) {
+  if (session?.user && userRole && (pathname === '/login' || pathname === '/')) {
     return NextResponse.redirect(new URL(getRoleHomePath(userRole), req.url));
   }
 
@@ -47,8 +46,8 @@ export default auth((req: NextRequest & { auth: any }) => {
     return NextResponse.next();
   }
 
-  // No session → return 401 JSON for API requests; redirect to login for page routes
-  if (!session?.user) {
+  // No session or missing role → return 401 JSON for API requests; redirect to login for page routes
+  if (!session?.user || !userRole) {
     if (pathname.startsWith('/api/')) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }

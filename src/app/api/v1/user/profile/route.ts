@@ -1,4 +1,6 @@
 import { NextRequest } from 'next/server';
+import crypto from 'node:crypto';
+import { hash } from '@node-rs/argon2';
 import { requireAuth, apiSuccess, apiError } from '@/lib/api';
 import { db } from '@/lib/drizzle';
 import { users, learnerProfiles, educatorProfiles } from '@/db/schema';
@@ -31,15 +33,19 @@ export async function GET(req: NextRequest) {
       return apiError('User not found', 404);
     }
 
-    let userPin = user.loginPin;
-    if (!userPin && (user.role === 'educator' || user.role === 'learner')) {
-      // Generate a consistent 4-digit PIN if not assigned yet
-      userPin = Math.floor(1000 + Math.random() * 9000).toString();
+    let hasLoginPin = Boolean(user.loginPin);
+    if (!user.loginPin && user.role === 'learner') {
+      // Generate a 4-digit PIN for learner accounts if not assigned yet and store Argon2id hash
+      const rawPin = crypto.randomInt(1000, 10000).toString();
+      const hashedPin = await hash(rawPin);
       await db
         .update(users)
-        .set({ loginPin: userPin, updatedAt: new Date() })
+        .set({ loginPin: hashedPin, updatedAt: new Date() })
         .where(eq(users.id, userId));
+      hasLoginPin = true;
     }
+
+    const { loginPin: _omittedPin, ...safeUser } = user;
 
     let extraProfile: any = {};
 
@@ -78,8 +84,8 @@ export async function GET(req: NextRequest) {
     }
 
     return apiSuccess({
-      ...user,
-      loginPin: userPin,
+      ...safeUser,
+      hasLoginPin,
       profileDetails: extraProfile,
       tagline: extraProfile.tagline || '',
       about: extraProfile.about || '',
@@ -125,7 +131,12 @@ export async function PATCH(req: NextRequest) {
     if (name !== undefined) updateData.name = name;
     if (phone !== undefined) updateData.phone = phone;
     if (avatarUrl !== undefined) updateData.avatarUrl = avatarUrl;
-    if (loginPin !== undefined) updateData.loginPin = loginPin;
+    if (loginPin !== undefined) {
+      if (typeof loginPin !== 'string' || !/^\d{4}$/.test(loginPin)) {
+        return apiError('PIN must be exactly 4 digits', 400);
+      }
+      updateData.loginPin = await hash(loginPin);
+    }
 
     const [updatedUser] = await db
       .update(users)
@@ -138,7 +149,6 @@ export async function PATCH(req: NextRequest) {
         phone: users.phone,
         avatarUrl: users.avatarUrl,
         role: users.role,
-        loginPin: users.loginPin,
       });
 
     // If educator profile fields were provided, update educator_profiles table
@@ -228,7 +238,7 @@ export async function PATCH(req: NextRequest) {
     // If learner profile fields were provided, update learner_profiles table
     let updatedLearnerProfile = null;
     if (
-      (updatedUser.role === 'learner' || (updatedUser as any).role === 'student') &&
+      updatedUser.role === 'learner' &&
       (body.board !== undefined || body.grade !== undefined || body.displayName !== undefined || body.dob !== undefined)
     ) {
       const learnerUpdates: Record<string, any> = { updatedAt: new Date() };

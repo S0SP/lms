@@ -1,80 +1,114 @@
 import { type NextRequest } from 'next/server';
 import { requireAuth, apiSuccess, apiError } from '@/lib/api';
 import { db } from '@/lib/drizzle';
-import { sessions, courses, users, sessionReports, timelinePosts, polls, pollOptions, contentSections } from '@/db/schema';
-import { eq, desc, and } from 'drizzle-orm';
-import { config } from '@/config/unifiedConfig';
+import {
+  sessions,
+  courses,
+  sessionReports,
+  timelinePosts,
+  polls,
+  pollOptions,
+  contentSections,
+  courseEnrollments,
+  sessionAttendees,
+  parentProfiles,
+} from '@/db/schema';
+import { eq, desc, and, ne, inArray } from 'drizzle-orm';
 import { quizRepository } from '@/repositories/quizRepository';
+import { generateWithGemini, isGeminiEnabled } from '@/lib/integrations/gemini';
 
 type RouteParams = { params: Promise<{ id: string }> };
 
-function isAiConfigured(): boolean {
-  return Boolean(
-    config.gemini.apiKey ||
-    process.env.GEMINI_API_KEY ||
-    config.anthropic.apiKey ||
-    process.env.ANTHROPIC_API_KEY
-  );
+async function canAccessSession(
+  userId: string,
+  role: string,
+  sessionRow: { id: string; courseId: string; educatorId: string },
+): Promise<boolean> {
+  if (role === 'owner' || role === 'admin') return true;
+  if (role === 'educator') return sessionRow.educatorId === userId;
+
+  if (role === 'learner') {
+    const [enrollment] = await db
+      .select({ id: courseEnrollments.id })
+      .from(courseEnrollments)
+      .where(
+        and(
+          eq(courseEnrollments.courseId, sessionRow.courseId),
+          eq(courseEnrollments.learnerId, userId),
+          ne(courseEnrollments.status, 'cancelled'),
+        ),
+      )
+      .limit(1);
+    if (enrollment) return true;
+
+    const [attendee] = await db
+      .select({ id: sessionAttendees.id })
+      .from(sessionAttendees)
+      .where(
+        and(
+          eq(sessionAttendees.sessionId, sessionRow.id),
+          eq(sessionAttendees.learnerId, userId),
+        ),
+      )
+      .limit(1);
+    return Boolean(attendee);
+  }
+
+  if (role === 'parent') {
+    const linkedLearners = await db
+      .select({ learnerId: parentProfiles.learnerId })
+      .from(parentProfiles)
+      .where(eq(parentProfiles.userId, userId));
+    const learnerIds = linkedLearners.map((l) => l.learnerId);
+    if (learnerIds.length === 0) return false;
+
+    const [enrollment] = await db
+      .select({ id: courseEnrollments.id })
+      .from(courseEnrollments)
+      .where(
+        and(
+          eq(courseEnrollments.courseId, sessionRow.courseId),
+          inArray(courseEnrollments.learnerId, learnerIds),
+          ne(courseEnrollments.status, 'cancelled'),
+        ),
+      )
+      .limit(1);
+    if (enrollment) return true;
+
+    const [attendee] = await db
+      .select({ id: sessionAttendees.id })
+      .from(sessionAttendees)
+      .where(
+        and(
+          eq(sessionAttendees.sessionId, sessionRow.id),
+          inArray(sessionAttendees.learnerId, learnerIds),
+        ),
+      )
+      .limit(1);
+    return Boolean(attendee);
+  }
+
+  return false;
 }
 
-async function callAiModel(systemPrompt: string, userPrompt: string): Promise<string> {
-  const geminiKey = config.gemini.apiKey || process.env.GEMINI_API_KEY;
-  if (geminiKey) {
-    const model = config.gemini.model || process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text: `${systemPrompt}\n\n${userPrompt}` }],
-          },
-        ],
-        generationConfig: {
-          temperature: 0.3,
-          maxOutputTokens: 2048,
-        },
-      }),
-    });
+async function callAiModel(
+  systemPrompt: string,
+  userPrompt: string,
+  responseMimeType?: string,
+): Promise<string> {
+  const result = await generateWithGemini({
+    system: systemPrompt,
+    prompt: userPrompt,
+    temperature: 0.3,
+    maxOutputTokens: 2048,
+    responseMimeType,
+  });
 
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`Gemini API error: ${res.status} ${errText}`);
-    }
-
-    const data = await res.json();
-    return data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+  if (!result.ok) {
+    throw new Error(result.message);
   }
 
-  const anthropicKey = config.anthropic.apiKey || process.env.ANTHROPIC_API_KEY;
-  if (anthropicKey) {
-    const res = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: {
-        'x-api-key': anthropicKey,
-        'anthropic-version': '2023-06-01',
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: config.anthropic.model || 'claude-sonnet-5',
-        max_tokens: 2048,
-        system: systemPrompt,
-        messages: [{ role: 'user', content: userPrompt }],
-      }),
-    });
-
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`Anthropic API error: ${res.status} ${errText}`);
-    }
-
-    const data = await res.json();
-    return data.content?.[0]?.text || '';
-  }
-
-  throw new Error('No AI API key configured.');
+  return result.text;
 }
 
 // ─── GET /api/v1/sessions/[id]/ai ─────────────────────────────────────────────
@@ -85,6 +119,11 @@ export async function GET(req: NextRequest, { params }: RouteParams) {
   const { id } = await params;
   const [sess] = await db.select().from(sessions).where(eq(sessions.id, id)).limit(1);
   if (!sess) return apiError('Session not found', 404);
+
+  const userId = (session!.user as any).id as string;
+  const userRole = (session!.user as any).role as string;
+  const allowed = await canAccessSession(userId, userRole, sess);
+  if (!allowed) return apiError('Forbidden', 403);
 
   // Check if reports exist
   const [report] = await db
@@ -112,7 +151,7 @@ export async function GET(req: NextRequest, { params }: RouteParams) {
     .limit(5);
 
   return apiSuccess({
-    hasAiKey: isAiConfigured(),
+    hasAiKey: isGeminiEnabled(),
     aiSummary: sess.aiSummary,
     hasTranscript: Boolean(sess.transcriptText),
     hasQuiz: quizPosts.length > 0,
@@ -131,8 +170,14 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
   const [sess] = await db.select().from(sessions).where(eq(sessions.id, id)).limit(1);
   if (!sess) return apiError('Session not found', 404);
 
-  const [course] = await db.select().from(courses).where(eq(courses.id, sess.courseId)).limit(1);
   const currentUserId = authSession!.user!.id as string;
+  const currentUserRole = (authSession!.user as any).role as string;
+
+  if (currentUserRole === 'educator' && sess.educatorId !== currentUserId) {
+    return apiError('Forbidden', 403);
+  }
+
+  const [course] = await db.select().from(courses).where(eq(courses.id, sess.courseId)).limit(1);
 
   let body: any = {};
   try {
@@ -142,10 +187,9 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
   }
   const action = body.action || 'summary'; // 'quiz' | 'notes' | 'summary'
 
-  // STRICT CHECK: Fail honestly if no AI key configured!
-  if (!isAiConfigured()) {
+  if (!isGeminiEnabled()) {
     return apiError(
-      'AI API key is not configured. Please add GEMINI_API_KEY or ANTHROPIC_API_KEY to your .env file to enable real AI generation.',
+      'Vertex AI / Gemini is not configured. Configure GOOGLE_CLOUD_PROJECT or GEMINI_API_KEY to enable AI generation.',
       400
     );
   }
@@ -171,12 +215,12 @@ Output strictly a valid JSON object matching this structure:
 }
 Do not include any markdown wrappers or commentary, only raw JSON.`;
 
-      const rawAiResponse = await callAiModel(systemPrompt, contextMaterial);
+      const rawAiResponse = await callAiModel(systemPrompt, contextMaterial, 'application/json');
       let parsed: any;
       try {
         const cleaned = rawAiResponse.replace(/```json/gi, '').replace(/```/g, '').trim();
         parsed = JSON.parse(cleaned);
-      } catch (pErr) {
+      } catch {
         return apiError('Failed to parse AI quiz response. Please try again.', 500);
       }
 
@@ -288,14 +332,6 @@ Structure:
 - ...`;
 
       const notesMarkdown = await callAiModel(systemPrompt, contextMaterial);
-
-      // Save into sessionReports
-      // Find learner
-      const [attendee] = await db
-        .select({ learnerId: sessions.educatorId })
-        .from(sessions)
-        .where(eq(sessions.id, id))
-        .limit(1);
 
       await db
         .insert(sessionReports)

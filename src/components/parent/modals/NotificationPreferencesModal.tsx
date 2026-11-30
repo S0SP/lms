@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { X, Settings, Mail, MessageCircle, Smartphone, Loader2, CheckCircle2 } from 'lucide-react';
+import { X, Settings, Mail, MessageCircle, Smartphone, Loader2, CheckCircle2, AlertCircle } from 'lucide-react';
 
 interface NotificationPreferencesModalProps {
   isOpen: boolean;
@@ -16,10 +16,12 @@ export default function NotificationPreferencesModal({ isOpen, onClose, onSucces
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
     setLoading(true);
+    setError(null);
     fetch('/api/v1/user/notifications')
       .then((res) => res.json())
       .then((json) => {
@@ -38,7 +40,8 @@ export default function NotificationPreferencesModal({ isOpen, onClose, onSucces
   const handleSave = async () => {
     try {
       setSaving(true);
-      await fetch('/api/v1/user/notifications', {
+      setError(null);
+      const res = await fetch('/api/v1/user/notifications', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -47,6 +50,12 @@ export default function NotificationPreferencesModal({ isOpen, onClose, onSucces
           whatsappMessages,
         }),
       });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error || 'Failed to save notification preferences. Please try again.');
+        return;
+      }
 
       setSaved(true);
       if (onSuccess) onSuccess();
@@ -57,6 +66,7 @@ export default function NotificationPreferencesModal({ isOpen, onClose, onSucces
       }, 1200);
     } catch (err) {
       console.error('Failed to save notification preferences:', err);
+      setError('Failed to save notification preferences. Please try again.');
     } finally {
       setSaving(false);
     }
@@ -82,6 +92,13 @@ export default function NotificationPreferencesModal({ isOpen, onClose, onSucces
 
         {/* Body */}
         <div className="p-6 space-y-6">
+          {error && (
+            <div className="p-3 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 rounded-lg flex items-start gap-2.5 text-xs text-red-600 dark:text-red-400">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{error}</span>
+            </div>
+          )}
+
           {saved && (
             <div className="p-3 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 rounded-lg flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-300">
               <CheckCircle2 className="w-4 h-4 text-emerald-500" />

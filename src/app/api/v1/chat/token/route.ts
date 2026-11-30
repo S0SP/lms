@@ -15,7 +15,8 @@ export async function GET(req: NextRequest) {
     const userMemberships = await db
       .select({ threadId: chatMembers.threadId })
       .from(chatMembers)
-      .where(eq(chatMembers.userId, userId));
+      .where(eq(chatMembers.userId, userId))
+      .limit(200);
 
     const threadIds = userMemberships.map((m) => m.threadId);
     const tokenPayload = await createRealtimeToken(userId, threadIds);

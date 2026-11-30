@@ -1,6 +1,29 @@
 import { type NextRequest } from 'next/server';
 import { requireAuth, apiSuccess, apiError } from '@/lib/api';
 import { quizService } from '@/services/quizService';
+import { resolveCourseIdFromResource, canAccessCourse } from '@/lib/authz';
+
+async function resolveAuthorizedQuiz(id: string, userId: string, userRole: string) {
+  let quiz = await quizService.getQuiz(id, false);
+  if (!quiz) {
+    quiz = await quizService.getQuizByResourceId(id, false);
+  }
+  if (!quiz) {
+    return { quiz: null, errorResponse: apiError('Quiz not found', 404) };
+  }
+
+  const courseId = await resolveCourseIdFromResource(quiz.resourceId);
+  if (!courseId) {
+    return { quiz: null, errorResponse: apiError('Quiz not found', 404) };
+  }
+
+  const hasAccess = await canAccessCourse(userId, userRole, courseId);
+  if (!hasAccess) {
+    return { quiz: null, errorResponse: apiError('Forbidden', 403) };
+  }
+
+  return { quiz, errorResponse: null };
+}
 
 // GET /api/v1/quizzes/[id]/attempts
 // List learner attempts for this quiz
@@ -15,16 +38,14 @@ export async function GET(
   if (!id) return apiError('Quiz ID is required', 400);
 
   const userId = session.user?.id as string;
+  const userRole = ((session.user as any)?.role as string) || '';
   if (!userId) return apiError('Unauthorized', 401);
 
   try {
-    let testId = id;
-    const byResource = await quizService.getQuizByResourceId(id);
-    if (byResource) {
-      testId = byResource.id;
-    }
+    const { quiz, errorResponse } = await resolveAuthorizedQuiz(id, userId, userRole);
+    if (errorResponse || !quiz) return errorResponse!;
 
-    const attempts = await quizService.getLearnerAttempts(testId, userId);
+    const attempts = await quizService.getLearnerAttempts(quiz.id, userId);
     return apiSuccess(attempts);
   } catch (err: any) {
     return apiError(err.message || 'Failed to fetch attempts', 500);
@@ -44,15 +65,14 @@ export async function POST(
   if (!id) return apiError('Quiz ID is required', 400);
 
   const userId = session.user?.id as string;
+  const userRole = ((session.user as any)?.role as string) || '';
   if (!userId) return apiError('Unauthorized', 401);
 
   try {
-    let testId = id;
-    const byResource = await quizService.getQuizByResourceId(id);
-    if (byResource) {
-      testId = byResource.id;
-    }
+    const { quiz, errorResponse } = await resolveAuthorizedQuiz(id, userId, userRole);
+    if (errorResponse || !quiz) return errorResponse!;
 
+    const testId = quiz.id;
     const body = await req.json();
     const action = body.action || (body.answers ? 'submit' : 'start');
 

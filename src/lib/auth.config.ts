@@ -1,7 +1,8 @@
 import type { NextAuthConfig } from 'next-auth';
+import { config } from '@/config/unifiedConfig';
 
 export const authConfig = {
-  secret: process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || 'development_secret_key_32_characters_minimum_lms_2026',
+  secret: config.auth.authSecret,
   providers: [], // Populated in auth.ts
   session: { strategy: 'jwt' },
   callbacks: {

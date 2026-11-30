@@ -41,19 +41,23 @@ export const sessionRepository = {
         : filters.courseId
         ? eq(sessions.courseId, filters.courseId)
         : undefined,
-      filters.educatorIds && filters.educatorIds.length > 0
-        ? inArray(sessions.educatorId, filters.educatorIds)
-        : filters.educatorId
-        ? eq(sessions.educatorId, filters.educatorId)
+      filters.educatorId ? eq(sessions.educatorId, filters.educatorId) : undefined,
+      filters.educatorIds
+        ? filters.educatorIds.length > 0
+          ? inArray(sessions.educatorId, filters.educatorIds)
+          : sql`1 = 0`
         : undefined,
-      filters.learnerIds && filters.learnerIds.length > 0
-        ? sql`${sessions.id} IN (
-            SELECT session_id FROM session_attendees WHERE learner_id IN (${sql.join(filters.learnerIds.map(id => sql`${id}`), sql`, `)})
-          )`
-        : filters.learnerId
+      filters.learnerId
         ? sql`${sessions.id} IN (
             SELECT session_id FROM session_attendees WHERE learner_id = ${filters.learnerId}
           )`
+        : undefined,
+      filters.learnerIds
+        ? filters.learnerIds.length > 0
+          ? sql`${sessions.id} IN (
+              SELECT session_id FROM session_attendees WHERE learner_id IN (${sql.join(filters.learnerIds.map(id => sql`${id}`), sql`, `)})
+            )`
+          : sql`1 = 0`
         : undefined,
       filters.parentUserId
         ? sql`${sessions.id} IN (

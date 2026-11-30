@@ -9,6 +9,8 @@ export async function GET(req: NextRequest) {
   const { session, error } = await requireAuth(['owner', 'admin', 'educator']);
   if (error) return error;
 
+  const role = (session!.user as any).role as string;
+  const userId = session!.user!.id as string;
   const { searchParams } = new URL(req.url);
   const courseId = searchParams.get('courseId');
   const range = searchParams.get('range') || 'this_month';
@@ -45,6 +47,10 @@ export async function GET(req: NextRequest) {
 
   if (courseId) {
     conditions.push(eq(sessions.courseId, courseId));
+  }
+
+  if (role === 'educator') {
+    conditions.push(eq(sessions.educatorId, userId));
   }
 
   const sessionRecords = await db

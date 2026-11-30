@@ -15,20 +15,25 @@ export async function POST(req: NextRequest, { params }: Params) {
   const { session, error } = await requireAuth(['owner', 'admin']);
   if (error) return error;
 
-  const { id } = await params;
+  try {
+    const { id } = await params;
 
-  // An empty body is valid: notify defaults to true.
-  const { data, error: bodyError } = await parseBody(req, sendReportSchema);
-  if (bodyError) return bodyError;
+    // An empty body is valid: notify defaults to true.
+    const { data, error: bodyError } = await parseBody(req, sendReportSchema);
+    if (bodyError) return bodyError;
 
-  const sentBy = (session!.user as { id?: string }).id;
-  if (!sentBy) return apiError('Unauthorized', 401);
+    const sentBy = (session!.user as { id?: string }).id;
+    if (!sentBy) return apiError('Unauthorized', 401);
 
-  const result = await reportService.sendReport(id, sentBy, data!.notify);
-  if (!result.ok) {
-    const status = result.code === 'not_found' ? 404 : 409;
-    return apiError(result.message, status);
+    const result = await reportService.sendReport(id, sentBy, data!.notify);
+    if (!result.ok) {
+      const status = result.code === 'not_found' ? 404 : 409;
+      return apiError(result.message, status);
+    }
+
+    return apiSuccess({ reportId: id, notified: result.notified });
+  } catch (err: any) {
+    console.error('[reports/[id]/send] Failed to send report:', err);
+    return apiError(err.message || 'Failed to send report', 500);
   }
-
-  return apiSuccess({ reportId: id, notified: result.notified });
 }

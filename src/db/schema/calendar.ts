@@ -63,7 +63,10 @@ export const googleCalendarChannels = pgTable(
     expiry: timestamp('expiry', { withTimezone: true }).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
-  (t) => [index('gcal_channels_educator_idx').on(t.educatorId)],
+  (t) => [
+    index('gcal_channels_educator_idx').on(t.educatorId),
+    index('gcal_channels_expiry_idx').on(t.expiry),
+  ],
 );
 
 export type GoogleCalendarToken = typeof googleCalendarTokens.$inferSelect;

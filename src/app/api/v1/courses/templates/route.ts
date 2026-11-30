@@ -9,8 +9,10 @@ export async function GET(req: NextRequest) {
 
   const { searchParams } = new URL(req.url);
   const q = searchParams.get('q') || undefined;
-  const page = Math.max(1, parseInt(searchParams.get('page') ?? '1'));
-  const perPage = Math.min(100, parseInt(searchParams.get('perPage') ?? '50'));
+  const rawPage = parseInt(searchParams.get('page') ?? '1', 10);
+  const rawPerPage = parseInt(searchParams.get('perPage') ?? '50', 10);
+  const page = Number.isFinite(rawPage) && rawPage >= 1 ? rawPage : 1;
+  const perPage = Number.isFinite(rawPerPage) && rawPerPage >= 1 ? Math.min(100, rawPerPage) : 50;
 
   const result = await courseService.getTemplates({ q, page, perPage });
 

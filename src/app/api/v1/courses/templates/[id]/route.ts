@@ -1,6 +1,18 @@
 import { type NextRequest } from 'next/server';
-import { requireAuth, apiSuccess, apiError } from '@/lib/api';
+import { z } from 'zod';
+import { requireAuth, apiSuccess, apiError, parseBody } from '@/lib/api';
 import { courseService } from '@/services/courseService';
+
+const patchTemplateSchema = z.object({
+  name: z.string().min(1).max(200).optional(),
+  description: z.string().nullable().optional(),
+  board: z.string().max(100).nullable().optional(),
+  grade: z.string().max(100).nullable().optional(),
+  thumbnailUrl: z.string().url().nullable().optional().or(z.literal('')),
+  defaultSessionDurationMin: z.number().int().positive().max(480).optional(),
+  sellingPageJson: z.unknown().optional(),
+  sections: z.array(z.any()).optional(),
+});
 
 export async function GET(
   req: NextRequest,
@@ -11,8 +23,8 @@ export async function GET(
 
   const { id } = await params;
   const template = await courseService.getCourseById(id);
-  if (!template) {
-    return apiError('Course not found', 404);
+  if (!template || !template.isTemplate) {
+    return apiError('Template not found', 404);
   }
 
   return apiSuccess(template);
@@ -26,20 +38,20 @@ export async function PATCH(
   if (error) return error;
 
   const { id } = await params;
-  try {
-    const body = await req.json();
-    const updated = await courseService.updateCourse(id, {
-      name: body.name,
-      description: body.description,
-      board: body.board,
-      grade: body.grade,
-      thumbnailUrl: body.thumbnailUrl,
-      defaultSessionDurationMin: body.defaultSessionDurationMin,
-      sellingPageJson: body.sellingPageJson,
-    });
+  const existing = await courseService.getCourseById(id);
+  if (!existing || !existing.isTemplate) {
+    return apiError('Template not found', 404);
+  }
 
-    if (body.sections) {
-      await courseService.updateCurriculum(id, body.sections);
+  const { data: parsedBody, error: bodyError } = await parseBody(req, patchTemplateSchema);
+  if (bodyError || !parsedBody) return bodyError!;
+
+  try {
+    const { sections, ...courseFields } = parsedBody;
+    const updated = await courseService.updateCourse(id, courseFields as any);
+
+    if (sections) {
+      await courseService.updateCurriculum(id, sections);
     }
 
     return apiSuccess(updated);

@@ -231,7 +231,9 @@ export default function GradingSubmissionsModal({
                         <div className="space-y-1.5">
                           {activeSub.fileR2Keys.map((key: string, idx: number) => {
                             const name = key.split('/').pop() || `Attachment ${idx + 1}`;
-                            const fileUrl = key.startsWith('http') ? key : `/uploads/${key}`;
+                            const fileUrl = key.startsWith('http')
+                              ? key
+                              : `/api/v1/uploads/download?key=${encodeURIComponent(key)}`;
                             return (
                               <div
                                 key={idx}

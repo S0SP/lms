@@ -6,6 +6,7 @@ import {
   boolean,
   integer,
   index,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import { courses } from './courses';
 import { users } from './users';
@@ -59,6 +60,7 @@ export const pollResponses = pgTable(
   'poll_responses',
   {
     id: uuid('id').defaultRandom().primaryKey(),
+    pollId: uuid('poll_id').references(() => polls.id, { onDelete: 'cascade' }),
     optionId: uuid('option_id').references(() => pollOptions.id, { onDelete: 'cascade' }).notNull(),
     learnerId: uuid('learner_id').references(() => users.id, { onDelete: 'cascade' }).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -66,6 +68,7 @@ export const pollResponses = pgTable(
   (t) => [
     index('poll_responses_option_idx').on(t.optionId),
     index('poll_responses_learner_idx').on(t.learnerId),
+    uniqueIndex('poll_responses_poll_learner_uq').on(t.pollId, t.learnerId),
   ],
 );
 

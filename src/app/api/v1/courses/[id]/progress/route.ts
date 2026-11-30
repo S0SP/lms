@@ -1,8 +1,9 @@
 import { type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { requireAuth, apiSuccess, apiError } from '@/lib/api';
+import { canAccessCourse, resolveCourseIdFromResource } from '@/lib/authz';
 import { db } from '@/lib/drizzle';
-import { learnerContentProgress, contentResources } from '@/db/schema';
+import { learnerContentProgress, contentResources, contentSections } from '@/db/schema';
 import { eq, and } from 'drizzle-orm';
 
 type Params = { params: Promise<{ id: string }> };
@@ -19,12 +20,23 @@ export async function POST(req: NextRequest, { params }: Params) {
   const { session, error } = await requireAuth();
   if (error || !session?.user?.id) return error || apiError('Unauthorized', 401);
 
+  const { id: courseId } = await params;
   const learnerId = session.user.id;
+  const role = (session.user as any).role as string;
+
+  const allowed = await canAccessCourse(learnerId, role, courseId);
+  if (!allowed) return apiError('Forbidden', 403);
+
   const body = await req.json();
   const parsed = updateProgressSchema.safeParse(body);
   if (!parsed.success) return apiError(parsed.error.message, 400);
 
   const { resourceId, progressPct, lastPositionSeconds, completed } = parsed.data;
+
+  const resourceCourseId = await resolveCourseIdFromResource(resourceId);
+  if (!resourceCourseId || resourceCourseId !== courseId) {
+    return apiError('Resource not found in this course', 404);
+  }
 
   try {
     // Check if progress row already exists
@@ -81,7 +93,12 @@ export async function GET(req: NextRequest, { params }: Params) {
   const { session, error } = await requireAuth();
   if (error || !session?.user?.id) return error || apiError('Unauthorized', 401);
 
+  const { id: courseId } = await params;
   const learnerId = session.user.id;
+  const role = (session.user as any).role as string;
+
+  const allowed = await canAccessCourse(learnerId, role, courseId);
+  if (!allowed) return apiError('Forbidden', 403);
 
   try {
     const progressRecords = await db
@@ -93,7 +110,14 @@ export async function GET(req: NextRequest, { params }: Params) {
         completedAt: learnerContentProgress.completedAt,
       })
       .from(learnerContentProgress)
-      .where(eq(learnerContentProgress.learnerId, learnerId));
+      .innerJoin(contentResources, eq(learnerContentProgress.resourceId, contentResources.id))
+      .innerJoin(contentSections, eq(contentResources.sectionId, contentSections.id))
+      .where(
+        and(
+          eq(learnerContentProgress.learnerId, learnerId),
+          eq(contentSections.courseId, courseId)
+        )
+      );
 
     return apiSuccess(progressRecords);
   } catch (err: any) {

@@ -7,6 +7,7 @@ import {
   boolean,
   jsonb,
   index,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import { users } from './users';
 import { sessions } from './sessions';
@@ -34,7 +35,7 @@ export const availabilityProfiles = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
-    index('availability_profiles_educator_idx').on(t.educatorId),
+    uniqueIndex('availability_profiles_educator_unique_idx').on(t.educatorId),
     index('availability_profiles_default_idx').on(t.educatorId, t.isDefault),
   ],
 );

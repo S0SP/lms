@@ -25,6 +25,7 @@ const configSchema = z.object({
   // ─── Auth ───────────────────────────────────────────────────────────────────
   AUTH_SECRET: z.string().min(1).default('development_secret_do_not_use_in_prod'),
   AUTH_TRUST_HOST: boolish.optional(),
+  TOKEN_ENCRYPTION_KEY: z.string().min(1).optional(),
   GOOGLE_CLIENT_ID: z.string().min(1).default('dummy_google_client_id'),
   GOOGLE_CLIENT_SECRET: z.string().min(1).default('dummy_google_client_secret'),
 
@@ -55,15 +56,26 @@ const configSchema = z.object({
   /** Poll interval (ms) used when Ably is not configured. */
   CHAT_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(5000),
 
-  // ─── Gemini (AI progress-report synthesis & transcript analysis) ────────────
+  // ─── Gemini / Google Cloud Vertex AI ────────────────────────────────────────
   GEMINI_API_KEY: z.string().min(1).optional(),
-  GEMINI_MODEL: z.string().min(1).default('gemini-2.5-flash'),
+  GEMINI_MODEL: z.string().min(1).default('gemini-3.6-flash'),
+  GOOGLE_CLOUD_PROJECT: z.string().min(1).optional(),
+  GOOGLE_CLOUD_LOCATION: z.string().min(1).default('global'),
+  VERTEX_AI_ENABLED: boolish.optional(),
+  GOOGLE_APPLICATION_CREDENTIALS: z.string().min(1).optional(),
 
-  // ─── Anthropic (AI progress-report synthesis) ──────────────────────────────
+  // ─── Anthropic (deprecated — kept for backwards compatibility) ─────────────
   ANTHROPIC_API_KEY: z.string().min(1).optional(),
   ANTHROPIC_MODEL: z.string().min(1).default('claude-sonnet-5'),
 
-  // ─── Cloudflare R2 / S3 (avatars, course materials, report PDFs) ────────────
+  // ─── Object Storage (provider-agnostic S3 + Cloudflare R2 fallback aliases) ─
+  S3_ENDPOINT: z.string().url().optional(),
+  S3_REGION: z.string().min(1).optional(),
+  S3_BUCKET: z.string().min(1).optional(),
+  S3_ACCESS_KEY_ID: z.string().min(1).optional(),
+  S3_SECRET_ACCESS_KEY: z.string().min(1).optional(),
+  S3_PUBLIC_URL: z.string().url().optional(),
+  S3_FORCE_PATH_STYLE: boolish.default(false),
   CLOUDFLARE_R2_ACCOUNT_ID: z.string().min(1).optional(),
   CLOUDFLARE_R2_ACCESS_KEY_ID: z.string().min(1).optional(),
   CLOUDFLARE_R2_SECRET_ACCESS_KEY: z.string().min(1).optional(),
@@ -104,6 +116,12 @@ const env = parsed.data;
 const isServerless = Boolean(env.VERCEL || env.AWS_LAMBDA_FUNCTION_NAME || env.CF_PAGES);
 const isProd = env.NODE_ENV === 'production';
 
+if (isProd && (!env.AUTH_SECRET || env.AUTH_SECRET === 'development_secret_do_not_use_in_prod')) {
+  throw new Error(
+    'AUTH_SECRET must be set to a strong, non-default secret in production.',
+  );
+}
+
 /**
  * True when a credential was supplied AND is not a documentation placeholder.
  * Placeholder values are filtered so a copied .env.example cannot silently
@@ -135,8 +153,8 @@ export function warnDisabledIntegrations(): void {
   if (!config.zoom.enabled) missing.push('Zoom (video meetings)');
   if (!config.googleCalendar.enabled) missing.push('Google Calendar (sync)');
   if (!config.ably.enabled) missing.push('Ably (realtime chat — will poll)');
-  if (!config.anthropic.enabled) missing.push('Anthropic (AI reports)');
-  if (!config.cloudflare.enabled) missing.push('Cloudflare R2 (file uploads)');
+  if (!config.gemini.enabled) missing.push('Gemini / Vertex AI (AI reports)');
+  if (!config.storage.enabled) missing.push('Object Storage / S3 (file uploads)');
   if (!config.email.enabled) missing.push('SMTP (transactional email)');
   if (!config.razorpay.enabled) missing.push('Razorpay (payments)');
   if (missing.length > 0) {
@@ -157,6 +175,7 @@ export const config = {
   auth: {
     authSecret: env.AUTH_SECRET,
     trustHost: env.AUTH_TRUST_HOST,
+    tokenEncryptionKey: env.TOKEN_ENCRYPTION_KEY,
     googleClientId: env.GOOGLE_CLIENT_ID,
     googleClientSecret: env.GOOGLE_CLIENT_SECRET,
     googleSsoEnabled: isProdSafe('GOOGLE_CLIENT_ID', provided(env.GOOGLE_CLIENT_ID)),
@@ -176,7 +195,11 @@ export const config = {
     currentSigningKey: env.QSTASH_CURRENT_SIGNING_KEY,
     nextSigningKey: env.QSTASH_NEXT_SIGNING_KEY,
     get enabled() {
-      return provided(env.QSTASH_TOKEN) && provided(env.QSTASH_CURRENT_SIGNING_KEY);
+      return (
+        provided(env.QSTASH_TOKEN) &&
+        provided(env.QSTASH_CURRENT_SIGNING_KEY) &&
+        provided(env.QSTASH_NEXT_SIGNING_KEY)
+      );
     },
   },
 
@@ -218,8 +241,21 @@ export const config = {
   gemini: {
     apiKey: env.GEMINI_API_KEY,
     model: env.GEMINI_MODEL,
+    vertexProject: env.GOOGLE_CLOUD_PROJECT,
+    vertexLocation: env.GOOGLE_CLOUD_LOCATION,
+    vertexEnabled: env.VERTEX_AI_ENABLED,
+    googleApplicationCredentials: env.GOOGLE_APPLICATION_CREDENTIALS,
+    get useVertex() {
+      return (
+        provided(env.GOOGLE_CLOUD_PROJECT) &&
+        env.VERTEX_AI_ENABLED !== false &&
+        (env.VERTEX_AI_ENABLED === true ||
+          provided(env.GOOGLE_APPLICATION_CREDENTIALS) ||
+          !provided(env.GEMINI_API_KEY))
+      );
+    },
     get enabled() {
-      return provided(env.GEMINI_API_KEY);
+      return provided(env.GEMINI_API_KEY) || this.useVertex;
     },
   },
 
@@ -231,18 +267,45 @@ export const config = {
     },
   },
 
-  cloudflare: {
-    r2AccountId: env.CLOUDFLARE_R2_ACCOUNT_ID,
-    r2AccessKeyId: env.CLOUDFLARE_R2_ACCESS_KEY_ID,
-    r2SecretAccessKey: env.CLOUDFLARE_R2_SECRET_ACCESS_KEY,
-    r2BucketName: env.CLOUDFLARE_R2_BUCKET_NAME,
-    r2PublicUrl: env.CLOUDFLARE_R2_PUBLIC_URL,
+  storage: {
+    endpoint:
+      env.S3_ENDPOINT ??
+      (provided(env.CLOUDFLARE_R2_ACCOUNT_ID)
+        ? `https://${env.CLOUDFLARE_R2_ACCOUNT_ID}.r2.cloudflarestorage.com`
+        : undefined),
+    region:
+      env.S3_REGION ??
+      (provided(env.CLOUDFLARE_R2_ACCOUNT_ID) ? 'auto' : 'us-east-1'),
+    bucket: env.S3_BUCKET ?? env.CLOUDFLARE_R2_BUCKET_NAME,
+    accessKeyId: env.S3_ACCESS_KEY_ID ?? env.CLOUDFLARE_R2_ACCESS_KEY_ID,
+    secretAccessKey: env.S3_SECRET_ACCESS_KEY ?? env.CLOUDFLARE_R2_SECRET_ACCESS_KEY,
+    publicUrl: env.S3_PUBLIC_URL ?? env.CLOUDFLARE_R2_PUBLIC_URL,
+    forcePathStyle: env.S3_FORCE_PATH_STYLE,
     get enabled() {
       return (
-        provided(env.CLOUDFLARE_R2_ACCESS_KEY_ID) &&
-        provided(env.CLOUDFLARE_R2_SECRET_ACCESS_KEY) &&
-        provided(env.CLOUDFLARE_R2_BUCKET_NAME)
+        provided(this.accessKeyId) &&
+        provided(this.secretAccessKey) &&
+        provided(this.bucket)
       );
+    },
+  },
+
+  cloudflare: {
+    r2AccountId: env.CLOUDFLARE_R2_ACCOUNT_ID,
+    get r2AccessKeyId() {
+      return config.storage.accessKeyId;
+    },
+    get r2SecretAccessKey() {
+      return config.storage.secretAccessKey;
+    },
+    get r2BucketName() {
+      return config.storage.bucket;
+    },
+    get r2PublicUrl() {
+      return config.storage.publicUrl;
+    },
+    get enabled() {
+      return config.storage.enabled;
     },
   },
 
@@ -294,10 +357,12 @@ export const integrationStatus = () => ({
   ai: {
     gemini: config.gemini.enabled,
     geminiModel: config.gemini.model,
-    anthropic: config.anthropic.enabled,
-    model: config.anthropic.model,
+    vertexAi: config.gemini.useVertex,
   },
-  storage: { cloudflareR2: config.cloudflare.enabled },
+  storage: {
+    configured: config.storage.enabled,
+    cloudflareR2: config.cloudflare.enabled,
+  },
   email: { smtp: config.email.enabled },
   payments: { razorpay: config.razorpay.enabled },
 }) as const;

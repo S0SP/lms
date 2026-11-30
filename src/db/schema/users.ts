@@ -107,7 +107,11 @@ export const parentProfiles = pgTable(
     relationship: text('relationship').default('parent'), // parent, guardian, etc.
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
-  (t) => [index('parent_profiles_learner_idx').on(t.learnerId)],
+  (t) => [
+    index('parent_profiles_learner_idx').on(t.learnerId),
+    index('parent_profiles_email_idx').on(t.email),
+    index('parent_profiles_user_idx').on(t.userId),
+  ],
 );
 
 // ─── Device tokens for push notifications ─────────────────────────────────────

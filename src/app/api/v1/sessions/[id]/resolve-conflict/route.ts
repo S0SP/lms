@@ -59,7 +59,12 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
           resolvedAt: new Date(),
           resolvedBy: currentUserId,
         })
-        .where(eq(sessionConflicts.id, conflictId));
+        .where(
+          and(
+            eq(sessionConflicts.id, conflictId),
+            eq(sessionConflicts.sessionId, sessionId)
+          )
+        );
     } else {
       await db
         .update(sessionConflicts)

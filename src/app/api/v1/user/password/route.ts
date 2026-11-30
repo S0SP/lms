@@ -1,9 +1,23 @@
 import { NextRequest } from 'next/server';
-import { requireAuth, apiSuccess, apiError } from '@/lib/api';
+import { z } from 'zod';
+import { requireAuth, apiSuccess, apiError, parseBody } from '@/lib/api';
 import { db } from '@/lib/drizzle';
 import { users } from '@/db/schema';
 import { eq } from 'drizzle-orm';
 import { verify, hash } from '@node-rs/argon2';
+import { authLimiter } from '@/middleware/rateLimiter';
+
+const changePasswordSchema = z
+  .object({
+    currentPassword: z.string().optional(),
+    currentPin: z.string().optional(),
+    newPassword: z.string().min(6, 'New password must be at least 6 characters long'),
+    confirmPassword: z.string().min(1, 'Please confirm your new password'),
+  })
+  .refine((data) => data.newPassword === data.confirmPassword, {
+    message: 'New passwords do not match',
+    path: ['confirmPassword'],
+  });
 
 // POST /api/v1/user/password
 export async function POST(req: NextRequest) {
@@ -11,22 +25,21 @@ export async function POST(req: NextRequest) {
   if (error || !session?.user?.id) return error || apiError('Unauthorized', 401);
 
   const userId = session.user.id;
+  const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || req.headers.get('x-real-ip') || 'unknown';
+  const rl = await authLimiter.limit(`password:${ip}:${userId}`);
+  if (!rl.success) {
+    return apiError('Too many password change attempts. Please try again later.', 429);
+  }
+
+  const { data: body, error: parseError } = await parseBody(req, changePasswordSchema);
+  if (parseError || !body) return parseError || apiError('Invalid request body', 400);
+
+  const { currentPassword, currentPin, newPassword } = body;
 
   try {
-    const body = await req.json();
-    const { currentPassword, newPassword, confirmPassword } = body;
-
-    if (!newPassword || newPassword.length < 6) {
-      return apiError('New password must be at least 6 characters long');
-    }
-
-    if (newPassword !== confirmPassword) {
-      return apiError('New passwords do not match');
-    }
-
-    // Retrieve active user password hash
+    // Retrieve active user password hash and loginPin
     const [user] = await db
-      .select({ id: users.id, passwordHash: users.passwordHash })
+      .select({ id: users.id, passwordHash: users.passwordHash, loginPin: users.loginPin })
       .from(users)
       .where(eq(users.id, userId))
       .limit(1);
@@ -35,15 +48,29 @@ export async function POST(req: NextRequest) {
       return apiError('User not found', 404);
     }
 
-    // If existing password hash exists, verify current password
+    // Verify current password, or current PIN if passwordHash is not set yet
     if (user.passwordHash) {
       if (!currentPassword) {
-        return apiError('Current password is required');
+        return apiError('Current password is required', 400);
       }
       const isValid = await verify(user.passwordHash, currentPassword);
       if (!isValid) {
         return apiError('Current password is incorrect', 400);
       }
+    } else if (user.loginPin) {
+      const providedPin = (currentPin || currentPassword || '').trim();
+      if (!providedPin) {
+        return apiError('Current PIN is required', 400);
+      }
+      const trimmedStoredPin = user.loginPin.trim();
+      const pinValid = trimmedStoredPin.startsWith('$argon2')
+        ? await verify(trimmedStoredPin, providedPin).catch(() => false)
+        : providedPin === trimmedStoredPin;
+      if (!pinValid) {
+        return apiError('Current PIN is incorrect', 400);
+      }
+    } else {
+      return apiError('Current password or PIN is required', 400);
     }
 
     // Hash new password using Argon2id

@@ -49,6 +49,7 @@ export const monthlyReports = pgTable(
     index('monthly_reports_status_idx').on(t.status),
     // Enforce one report per learner per course per month
     uniqueIndex('monthly_reports_unique_idx').on(t.learnerId, t.courseId, t.monthYear),
+    uniqueIndex('monthly_reports_share_token_uq').on(t.shareToken),
   ],
 );
 

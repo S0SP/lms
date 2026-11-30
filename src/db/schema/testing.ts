@@ -9,7 +9,9 @@ import {
   numeric,
   jsonb,
   index,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
 import { contentResources } from './content';
 import { users } from './users';
 
@@ -90,6 +92,8 @@ export const testAttempts = pgTable(
   (t) => [
     index('test_attempts_test_idx').on(t.testId),
     index('test_attempts_learner_idx').on(t.learnerId),
+    index('test_attempts_test_learner_idx').on(t.testId, t.learnerId),
+    uniqueIndex('test_attempts_active_uq').on(t.testId, t.learnerId).where(sql`submitted_at IS NULL`),
   ],
 );
 

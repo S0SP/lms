@@ -83,8 +83,11 @@ export interface CourseQueryFilters {
 
 export const courseRepository = {
   async findMany(filters: CourseQueryFilters) {
-    const page = filters.page || 1;
-    const perPage = filters.perPage || 20;
+    const page = Number.isFinite(filters.page) && filters.page! >= 1 ? Math.floor(filters.page!) : 1;
+    const perPage =
+      Number.isFinite(filters.perPage) && filters.perPage! >= 1
+        ? Math.min(100, Math.floor(filters.perPage!))
+        : 20;
 
     const conditions = [
       filters.type ? eq(courses.type, filters.type as any) : undefined,
@@ -264,11 +267,15 @@ export const courseRepository = {
 
 
   async findPublicCatalog(filters: { category?: string; q?: string; page?: number; perPage?: number }) {
-    const page = filters.page || 1;
-    const perPage = filters.perPage || 12;
+    const page = Number.isFinite(filters.page) && filters.page! >= 1 ? Math.floor(filters.page!) : 1;
+    const perPage =
+      Number.isFinite(filters.perPage) && filters.perPage! >= 1
+        ? Math.min(100, Math.floor(filters.perPage!))
+        : 12;
 
     const conditions = [
       eq(courses.status, 'published'),
+      eq(courses.isTemplate, false),
       filters.q ? ilike(courses.name, `%${filters.q}%`) : undefined,
       filters.category && filters.category !== 'All'
         ? or(

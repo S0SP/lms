@@ -1,21 +1,29 @@
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
 import { hash } from '@node-rs/argon2';
+import crypto from 'node:crypto';
 import { db } from '@/lib/drizzle';
-import { users, learnerProfiles, educatorProfiles, parentProfiles } from '@/db/schema';
+import { users, learnerProfiles } from '@/db/schema';
 import { eq } from 'drizzle-orm';
 import { apiError, apiSuccess } from '@/lib/api';
+import { authLimiter } from '@/middleware/rateLimiter';
 
 const registerSchema = z.object({
   name: z.string().min(2, 'Name must be at least 2 characters'),
   email: z.string().email('Invalid email address'),
   password: z.string().min(6, 'Password must be at least 6 characters'),
-  role: z.enum(['learner', 'educator', 'parent', 'admin']).default('learner'),
+  role: z.enum(['learner', 'parent']).default('learner'),
   phone: z.string().nullable().optional(),
 });
 
 export async function POST(req: NextRequest) {
   try {
+    const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || req.headers.get('x-real-ip') || 'unknown';
+    const rl = await authLimiter.limit(`register:${ip}`);
+    if (!rl.success) {
+      return apiError('Too many registration attempts. Please try again later.', 429);
+    }
+
     const body = await req.json();
     const parsed = registerSchema.safeParse(body);
 
@@ -44,10 +52,11 @@ export async function POST(req: NextRequest) {
     // Hash password with Argon2id
     const passwordHash = await hash(password);
 
-    // If 4-digit numeric password or student role, provide 4-digit loginPin for PIN login compatibility
-    const loginPin = /^\d{4}$/.test(password)
+    // If 4-digit numeric password or learner role, provide 4-digit loginPin (hashed with Argon2id)
+    const rawPin = /^\d{4}$/.test(password)
       ? password
-      : (role === 'learner' ? Math.floor(1000 + Math.random() * 9000).toString() : null);
+      : (role === 'learner' ? crypto.randomInt(1000, 10000).toString() : null);
+    const loginPin = rawPin ? await hash(rawPin) : null;
 
     // Create user in a transaction and create role profile
     const result = await db.transaction(async (tx) => {
@@ -76,16 +85,6 @@ export async function POST(req: NextRequest) {
           userId: newUser.id,
           displayName: newUser.name,
         });
-      } else if (role === 'educator') {
-        await tx.insert(educatorProfiles).values({
-          userId: newUser.id,
-        });
-      } else if (role === 'parent') {
-        // Link any pre-existing parent profile registered by email
-        await tx
-          .update(parentProfiles)
-          .set({ userId: newUser.id })
-          .where(eq(parentProfiles.email, normalizedEmail));
       }
 
       return newUser;

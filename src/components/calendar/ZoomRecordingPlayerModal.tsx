@@ -1,7 +1,7 @@
 'use client';
 
-import React from 'react';
-import { X, Video, ExternalLink, Download, Maximize2 } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { X, Video, ExternalLink, Download, VideoOff, Loader2 } from 'lucide-react';
 
 interface ZoomRecordingPlayerModalProps {
   isOpen: boolean;
@@ -12,6 +12,8 @@ interface ZoomRecordingPlayerModalProps {
   durationMin?: number;
   scheduledAt?: string;
   educatorName?: string;
+  isLoading?: boolean;
+  error?: string | null;
 }
 
 export function ZoomRecordingPlayerModal({
@@ -23,11 +25,19 @@ export function ZoomRecordingPlayerModal({
   durationMin = 60,
   scheduledAt,
   educatorName,
+  isLoading = false,
+  error = null,
 }: ZoomRecordingPlayerModalProps) {
+  const [hasPlaybackError, setHasPlaybackError] = useState(false);
+
+  useEffect(() => {
+    setHasPlaybackError(false);
+  }, [isOpen, videoUrl]);
+
   if (!isOpen) return null;
 
-  const defaultVideo = 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4';
-  const streamUrl = videoUrl || defaultVideo;
+  const streamUrl = videoUrl || null;
+  const isUnavailable = !isLoading && (!streamUrl || Boolean(error) || hasPlaybackError);
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-200">
@@ -84,7 +94,27 @@ export function ZoomRecordingPlayerModal({
 
         {/* Video Player / Cloud Stream */}
         <div className="relative aspect-video bg-black flex items-center justify-center">
-          {streamUrl.includes('zoom.us/rec/') && !streamUrl.toLowerCase().includes('.mp4') ? (
+          {isLoading ? (
+            <div className="flex flex-col items-center justify-center gap-3 text-gray-400 px-6 text-center">
+              <Loader2 className="w-8 h-8 animate-spin text-blue-400" />
+              <p className="text-sm font-medium text-gray-300">Loading session recording...</p>
+            </div>
+          ) : isUnavailable || !streamUrl ? (
+            <div className="flex flex-col items-center justify-center gap-3 text-center px-6 max-w-md">
+              <div className="w-12 h-12 rounded-2xl bg-gray-800/80 border border-gray-700 flex items-center justify-center text-gray-400">
+                <VideoOff className="w-6 h-6" />
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-white">Recording Unavailable</h3>
+                <p className="text-xs text-gray-400 mt-1">
+                  {error ||
+                    (hasPlaybackError
+                      ? 'The recording failed to load. It may still be processing or may no longer be available.'
+                      : 'No cloud recording is available for this session yet.')}
+                </p>
+              </div>
+            </div>
+          ) : streamUrl.includes('zoom.us/rec/') && !streamUrl.toLowerCase().includes('.mp4') ? (
             <iframe
               src={streamUrl}
               className="w-full h-full border-0"
@@ -98,6 +128,7 @@ export function ZoomRecordingPlayerModal({
               controls
               autoPlay
               playsInline
+              onError={() => setHasPlaybackError(true)}
               className="w-full h-full object-contain"
             >
               Your browser does not support playing this Zoom recording video.
@@ -108,21 +139,29 @@ export function ZoomRecordingPlayerModal({
         {/* Footer info bar */}
         <div className="px-6 py-3.5 bg-[#111622] border-t border-gray-800 flex items-center justify-between text-xs text-gray-400">
           <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span className="font-medium text-gray-300">Cloud Recording · 1080p HD</span>
+            <span
+              className={`w-2 h-2 rounded-full ${
+                isUnavailable ? 'bg-gray-500' : 'bg-emerald-400 animate-pulse'
+              }`}
+            />
+            <span className="font-medium text-gray-300">
+              {isUnavailable ? 'Recording Unavailable' : 'Cloud Recording · 1080p HD'}
+            </span>
             <span className="text-gray-600">|</span>
             <span>Duration: ~{durationMin} mins</span>
           </div>
 
-          <a
-            href={streamUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="flex items-center gap-1.5 text-blue-400 hover:text-blue-300 font-semibold transition-colors"
-          >
-            <span>Open in Zoom Cloud</span>
-            <ExternalLink className="w-3.5 h-3.5" />
-          </a>
+          {streamUrl && !isUnavailable && (
+            <a
+              href={streamUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center gap-1.5 text-blue-400 hover:text-blue-300 font-semibold transition-colors"
+            >
+              <span>Open in Zoom Cloud</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          )}
         </div>
       </div>
     </div>

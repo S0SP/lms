@@ -93,7 +93,16 @@ export const consultationRepository = {
 
   async create(data: z.infer<typeof createConsultationSchema>) {
     let orgId = data.orgId;
-    if (!orgId) {
+    if (orgId) {
+      const [existingOrg] = await db
+        .select({ id: orgs.id })
+        .from(orgs)
+        .where(eq(orgs.id, orgId))
+        .limit(1);
+      if (!existingOrg) {
+        throw new Error('Organization not found');
+      }
+    } else {
       const [existingOrg] = await db.select({ id: orgs.id }).from(orgs).limit(1);
       if (existingOrg) {
         orgId = existingOrg.id;

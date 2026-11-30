@@ -1,4 +1,5 @@
 import { NextRequest } from 'next/server';
+import crypto from 'node:crypto';
 import { requireAuth, apiSuccess, apiError, parseBody } from '@/lib/api';
 import { db } from '@/lib/drizzle';
 import { users, parentProfiles, orgs } from '@/db/schema';
@@ -95,7 +96,7 @@ export async function POST(req: NextRequest) {
       let parentUserId = existingUser?.id;
 
       if (!existingUser) {
-        const tempPassword = Math.random().toString(36).slice(-10);
+        const tempPassword = crypto.randomBytes(16).toString('base64url');
         const passwordHash = await hash(tempPassword);
 
         const [newUser] = await tx

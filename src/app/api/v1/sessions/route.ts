@@ -22,9 +22,24 @@ export async function GET(req: NextRequest) {
     courseId: searchParams.get('courseId') || undefined,
     courseIds: courseIdsParam ? courseIdsParam.split(',').filter(Boolean) : undefined,
     educatorId: role === 'educator' ? userId : (searchParams.get('educatorId') || undefined),
-    educatorIds: educatorIdsParam ? educatorIdsParam.split(',').filter(Boolean) : undefined,
-    learnerId: role === 'learner' ? userId : (searchParams.get('learnerId') || undefined),
-    learnerIds: learnerIdsParam ? learnerIdsParam.split(',').filter(Boolean) : undefined,
+    educatorIds:
+      role === 'educator' || role === 'learner' || role === 'parent'
+        ? undefined
+        : educatorIdsParam
+        ? educatorIdsParam.split(',').filter(Boolean)
+        : undefined,
+    learnerId:
+      role === 'learner'
+        ? userId
+        : role === 'parent'
+        ? undefined
+        : (searchParams.get('learnerId') || undefined),
+    learnerIds:
+      role === 'learner' || role === 'parent'
+        ? undefined
+        : learnerIdsParam
+        ? learnerIdsParam.split(',').filter(Boolean)
+        : undefined,
     parentUserId: role === 'parent' ? userId : undefined,
     page: Math.max(1, parseInt(searchParams.get('page') ?? '1')),
     perPage: Math.min(500, parseInt(searchParams.get('perPage') ?? '150'))

@@ -88,7 +88,7 @@ export default function StudentVideoModal({
     syncProgressToBackend(100, duration, true);
   };
 
-  const videoUrl = resource.externalUrl || 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4';
+  const videoUrl = resource.externalUrl || null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-200">
@@ -107,20 +107,22 @@ export default function StudentVideoModal({
           </div>
           
           <div className="flex items-center gap-3">
-            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300">
-              {isCompleted ? (
-                <>
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
-                  <span className="text-emerald-600 dark:text-emerald-400">Completed</span>
-                </>
-              ) : (
-                <span>{currentProgress}% Watched</span>
-              )}
-            </div>
+            {videoUrl && (
+              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300">
+                {isCompleted ? (
+                  <>
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                    <span className="text-emerald-600 dark:text-emerald-400">Completed</span>
+                  </>
+                ) : (
+                  <span>{currentProgress}% Watched</span>
+                )}
+              </div>
+            )}
             <button
               onClick={() => {
                 // Final sync on close
-                if (videoRef.current) {
+                if (videoUrl && videoRef.current) {
                   syncProgressToBackend(currentProgress, videoRef.current.currentTime, isCompleted);
                 }
                 onClose();
@@ -134,23 +136,37 @@ export default function StudentVideoModal({
 
         {/* Video Player */}
         <div className="relative bg-black flex items-center justify-center aspect-video">
-          <video
-            ref={videoRef}
-            src={videoUrl}
-            controls
-            autoPlay
-            onTimeUpdate={handleTimeUpdate}
-            onEnded={handleVideoEnded}
-            className="w-full h-full object-contain"
-          />
+          {videoUrl ? (
+            <video
+              ref={videoRef}
+              src={videoUrl}
+              controls
+              autoPlay
+              onTimeUpdate={handleTimeUpdate}
+              onEnded={handleVideoEnded}
+              className="w-full h-full object-contain"
+            />
+          ) : (
+            <div className="flex flex-col items-center justify-center text-center p-6 max-w-sm">
+              <div className="w-12 h-12 rounded-full bg-gray-800 text-gray-400 flex items-center justify-center mb-3">
+                <Video className="w-6 h-6" />
+              </div>
+              <h4 className="text-sm font-semibold text-gray-100 mb-1">Video Unavailable</h4>
+              <p className="text-xs text-gray-400 leading-relaxed">
+                This lesson video has not been uploaded or linked yet. Please check back later or contact your educator.
+              </p>
+            </div>
+          )}
         </div>
 
         {/* Footer info */}
         <div className="p-4 bg-gray-50 dark:bg-white/5 border-t border-gray-100 dark:border-gray-800 flex items-center justify-between text-xs text-gray-500 dark:text-gray-400 shrink-0">
-          <span>Watch progress is synced automatically every 15 seconds.</span>
-          <div className="flex items-center gap-2">
-            <span className="font-semibold text-gray-700 dark:text-gray-300">Progress: {currentProgress}%</span>
-          </div>
+          <span>{videoUrl ? 'Watch progress is synced automatically every 15 seconds.' : 'No video stream source available for this lesson.'}</span>
+          {videoUrl && (
+            <div className="flex items-center gap-2">
+              <span className="font-semibold text-gray-700 dark:text-gray-300">Progress: {currentProgress}%</span>
+            </div>
+          )}
         </div>
 
       </div>

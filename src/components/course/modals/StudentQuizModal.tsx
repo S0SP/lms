@@ -37,7 +37,7 @@ export default function StudentQuizModal({
 
   // Attempt State
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [answers, setAnswers] = useState<Record<string, { selectedOptionIds: string[] }>>({});
+  const [answers, setAnswers] = useState<Record<string, { selectedOptionIds?: string[]; textAnswer?: string }>>({});
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<any>(null);
 
@@ -75,7 +75,7 @@ export default function StudentQuizModal({
 
           // Restore draft answers if resuming an in-progress attempt
           if (startData.data?.draftAnswers && Array.isArray(startData.data.draftAnswers)) {
-            const restored: Record<string, { selectedOptionIds: string[] }> = {};
+            const restored: Record<string, { selectedOptionIds?: string[]; textAnswer?: string }> = {};
             for (const d of startData.data.draftAnswers) {
               restored[d.questionId] = d.answerJson;
             }
@@ -172,16 +172,26 @@ export default function StudentQuizModal({
     });
   };
 
+  const handleTextAnswer = (questionId: string, textAnswer: string) => {
+    setAnswers((prev) => ({
+      ...prev,
+      [questionId]: { textAnswer },
+    }));
+  };
+
   const handleSubmitQuiz = async () => {
     if (!attemptId && !quiz?.id) return;
     try {
       setSubmitting(true);
       setError(null);
 
-      const formattedAnswers = questions.map((q: any) => ({
-        questionId: q.id,
-        answerJson: answers[q.id] || { selectedOptionIds: [] },
-      }));
+      const formattedAnswers = questions.map((q: any) => {
+        const isTextQuestion = q.type === 'number' || q.type === 'fill_blank' || q.type === 'long_answer';
+        return {
+          questionId: q.id,
+          answerJson: answers[q.id] || (isTextQuestion ? { textAnswer: '' } : { selectedOptionIds: [] }),
+        };
+      });
 
       const res = await fetch(`/api/v1/quizzes/${resourceId}/attempts`, {
         method: 'POST',
@@ -317,37 +327,79 @@ export default function StudentQuizModal({
                 )}
               </div>
 
-              {/* Options */}
-              <div className="space-y-2.5">
-                {currentQuestion.options?.map((opt: any) => {
-                  const isSelected = answers[currentQuestion.id]?.selectedOptionIds?.includes(opt.id);
-                  const isMulti = currentQuestion.type === 'multi_correct';
+              {/* Answer Input / Options */}
+              {currentQuestion.type === 'number' ? (
+                <div className="space-y-2">
+                  <label className="block text-xs font-semibold text-gray-600 dark:text-gray-400">
+                    Numeric Answer
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    value={answers[currentQuestion.id]?.textAnswer ?? ''}
+                    onChange={(e) => handleTextAnswer(currentQuestion.id, e.target.value)}
+                    placeholder="Enter a number..."
+                    className="w-full px-4 py-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-[#111622] text-sm text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none transition-all"
+                  />
+                </div>
+              ) : currentQuestion.type === 'fill_blank' ? (
+                <div className="space-y-2">
+                  <label className="block text-xs font-semibold text-gray-600 dark:text-gray-400">
+                    Your Answer
+                  </label>
+                  <input
+                    type="text"
+                    value={answers[currentQuestion.id]?.textAnswer ?? ''}
+                    onChange={(e) => handleTextAnswer(currentQuestion.id, e.target.value)}
+                    placeholder="Type your answer..."
+                    className="w-full px-4 py-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-[#111622] text-sm text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none transition-all"
+                  />
+                </div>
+              ) : currentQuestion.type === 'long_answer' ? (
+                <div className="space-y-2">
+                  <label className="block text-xs font-semibold text-gray-600 dark:text-gray-400">
+                    Written Response
+                  </label>
+                  <textarea
+                    rows={5}
+                    value={answers[currentQuestion.id]?.textAnswer ?? ''}
+                    onChange={(e) => handleTextAnswer(currentQuestion.id, e.target.value)}
+                    placeholder="Write your detailed response..."
+                    className="w-full px-4 py-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-[#111622] text-sm text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none transition-all resize-y"
+                  />
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {currentQuestion.options?.map((opt: any) => {
+                    const isSelected = answers[currentQuestion.id]?.selectedOptionIds?.includes(opt.id);
+                    const isMulti = currentQuestion.type === 'multi_correct';
 
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => handleSelectOption(currentQuestion.id, opt.id, isMulti)}
-                      className={`w-full p-4 rounded-xl border text-left transition-all flex items-center gap-3.5 ${
-                        isSelected
-                          ? 'border-blue-600 bg-blue-50/60 dark:bg-blue-900/20 text-blue-900 dark:text-blue-100 ring-1 ring-blue-500/20'
-                          : 'border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600 text-gray-700 dark:text-gray-300'
-                      }`}
-                    >
-                      <div
-                        className={`w-5 h-5 rounded-${isMulti ? 'md' : 'full'} border-2 flex items-center justify-center shrink-0 transition-colors ${
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => handleSelectOption(currentQuestion.id, opt.id, isMulti)}
+                        className={`w-full p-4 rounded-xl border text-left transition-all flex items-center gap-3.5 ${
                           isSelected
-                            ? 'border-blue-600 bg-blue-600 text-white'
-                            : 'border-gray-300 dark:border-gray-600'
+                            ? 'border-blue-600 bg-blue-50/60 dark:bg-blue-900/20 text-blue-900 dark:text-blue-100 ring-1 ring-blue-500/20'
+                            : 'border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600 text-gray-700 dark:text-gray-300'
                         }`}
                       >
-                        {isSelected && <CheckCircle2 className="w-3.5 h-3.5 text-white" />}
-                      </div>
-                      <span className="text-sm font-medium">{opt.body}</span>
-                    </button>
-                  );
-                })}
-              </div>
+                        <div
+                          className={`w-5 h-5 rounded-${isMulti ? 'md' : 'full'} border-2 flex items-center justify-center shrink-0 transition-colors ${
+                            isSelected
+                              ? 'border-blue-600 bg-blue-600 text-white'
+                              : 'border-gray-300 dark:border-gray-600'
+                          }`}
+                        >
+                          {isSelected && <CheckCircle2 className="w-3.5 h-3.5 text-white" />}
+                        </div>
+                        <span className="text-sm font-medium">{opt.body}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </div>

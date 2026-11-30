@@ -28,6 +28,7 @@ import {
   CheckCircle,
 } from 'lucide-react';
 import { LearnerNoteEditor } from '@/components/admin/LearnerNoteEditor';
+import { ManualPaymentCreditButton } from '@/components/admin/ManualPaymentCreditModal';
 
 export const dynamic = 'force-dynamic';
 
@@ -95,6 +96,25 @@ export default async function LearnerDetailPage({ params }: PageProps) {
     .leftJoin(credits, and(eq(credits.courseId, courses.id), eq(credits.learnerId, id)))
     .where(eq(courseEnrollments.learnerId, id))
     .orderBy(desc(courseEnrollments.enrolledAt));
+
+  // All non-template courses for manual payment & enrollment dropdown
+  const allCourses = await db
+    .select({
+      id: courses.id,
+      name: courses.name,
+      type: courses.type,
+    })
+    .from(courses)
+    .where(eq(courses.isTemplate, false))
+    .orderBy(courses.name);
+
+  const enrolledCourseIdSet = new Set(enrolledCourses.map((c) => c.courseId));
+  const modalCourseOptions = allCourses.map((c) => ({
+    id: c.id,
+    name: c.name,
+    type: c.type,
+    isEnrolled: enrolledCourseIdSet.has(c.id),
+  }));
 
   // Upcoming sessions
   const upcomingSessions = await db
@@ -180,10 +200,15 @@ export default async function LearnerDetailPage({ params }: PageProps) {
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <span className="text-xs text-gray-400">
               Joined {new Date(learner.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
             </span>
+            <ManualPaymentCreditButton
+              learnerId={learner.id}
+              learnerName={learner.name}
+              courses={modalCourseOptions}
+            />
           </div>
         </div>
       </div>

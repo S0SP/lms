@@ -161,103 +161,30 @@ export function AnalyticsWorkspaceClient() {
 
   // Filter Educators
   const filteredEducators = useMemo(() => {
-    const list = data?.educators && data.educators.length > 0 ? data.educators : [
-      { id: '1', name: 'Abir Sir', coursesCount: 9, sessionsCount: 19, durationMin: 778, chitChats: 0, tests: 0, polls: 0, assessments: 0, resources: 0 },
-      { id: '2', name: 'Ankarao Paritala', coursesCount: 1, sessionsCount: 1, durationMin: 13, chitChats: 0, tests: 0, polls: 0, assessments: 0, resources: 0 },
-      { id: '3', name: 'Divyanshu Raj', coursesCount: 3, sessionsCount: 2, durationMin: 57, chitChats: 1, tests: 0, polls: 0, assessments: 0, resources: 0 },
-      { id: '4', name: 'Dr. Sudeshna Chakraborty', coursesCount: 1, sessionsCount: 2, durationMin: 0, chitChats: 0, tests: 0, polls: 0, assessments: 0, resources: 0 },
-      { id: '5', name: "Harpreet Ma'am", coursesCount: 3, sessionsCount: 2, durationMin: 62, chitChats: 0, tests: 0, polls: 0, assessments: 0, resources: 0 },
-      { id: '6', name: 'Japjee Soin', coursesCount: 4, sessionsCount: 0, durationMin: 0, chitChats: 0, tests: 0, polls: 0, assessments: 0, resources: 0 },
-      { id: '7', name: 'K. Sujatha', coursesCount: 4, sessionsCount: 4, durationMin: 264, chitChats: 0, tests: 0, polls: 0, assessments: 0, resources: 0 },
-      { id: '8', name: 'Ms. Khushi', coursesCount: 2, sessionsCount: 0, durationMin: 0, chitChats: 0, tests: 0, polls: 0, assessments: 0, resources: 0 },
-    ];
+    const list = data?.educators ?? [];
     if (!educatorSearch.trim()) return list;
     const q = educatorSearch.toLowerCase();
-    return list.filter((e) => e.name.toLowerCase().includes(q));
+    return list.filter((e) => (e.name || '').toLowerCase().includes(q));
   }, [data?.educators, educatorSearch]);
 
   // Filter Learners
   const filteredLearners = useMemo(() => {
-    const list = data?.learners && data.learners.length > 0 ? data.learners : [
-      { id: '1', name: 'Demo', coursesCount: 0, sessionsCount: 0, durationMin: 0, chitChats: 0, tests: 0, polls: 0, assessments: 0 },
-      { id: '2', name: 'Aarav', coursesCount: 1, sessionsCount: 0, durationMin: 0, chitChats: 0, tests: 0, polls: 0, assessments: 0 },
-      { id: '3', name: 'Hardi', coursesCount: 1, sessionsCount: 4, durationMin: 330, chitChats: 0, tests: 0, polls: 0, assessments: 0 },
-      { id: '4', name: 'Anshika', coursesCount: 1, sessionsCount: 1, durationMin: 56, chitChats: 0, tests: 0, polls: 0, assessments: 0 },
-      { id: '5', name: 'Advithi', coursesCount: 1, sessionsCount: 1, durationMin: 58, chitChats: 0, tests: 0, polls: 0, assessments: 0 },
-      { id: '6', name: 'Arnav Asati', coursesCount: 1, sessionsCount: 0, durationMin: 0, chitChats: 0, tests: 0, polls: 0, assessments: 0 },
-      { id: '7', name: 'Kartik', coursesCount: 1, sessionsCount: 3, durationMin: 168, chitChats: 0, tests: 0, polls: 0, assessments: 0 },
-      { id: '8', name: 'Khushi', coursesCount: 0, sessionsCount: 0, durationMin: 0, chitChats: 0, tests: 0, polls: 0, assessments: 0 },
-    ];
+    const list = data?.learners ?? [];
     if (!learnerSearch.trim()) return list;
     const q = learnerSearch.toLowerCase();
-    return list.filter((l) => l.name.toLowerCase().includes(q));
+    return list.filter((l) => (l.name || '').toLowerCase().includes(q));
   }, [data?.learners, learnerSearch]);
 
   // Filter Logs
   const filteredLogs = useMemo(() => {
-    let logs = data?.logs && data.logs.length > 0 ? data.logs : [
-      {
-        id: '1',
-        userName: 'UnboundYou',
-        userRole: 'Owner',
-        eventType: 'Other',
-        action: 'RecordingCompletedEvent',
-        details: 'Course: Prishita HT, Prishita-IG-G10-Phy-UnboundYou',
-        createdAt: 'Sat, 03 Oct 05:17 PM',
-      },
-      {
-        id: '2',
-        userName: 'Ms. Khushi',
-        userRole: 'Admin',
-        eventType: 'Session',
-        action: 'Session created',
-        details: 'Course: Prishita HT, Prishita-IG-G10-Phy-UnboundYou 31 Oct, 04:00 PM-05:00 PM',
-        createdAt: 'Sat, 03 Oct 05:07 PM',
-      },
-      {
-        id: '3',
-        userName: 'Ms. Khushi',
-        userRole: 'Admin',
-        eventType: 'Session',
-        action: 'Session created',
-        details: 'Course: Prishita HT, Prishita-IG-G10-Phy-UnboundYou 24 Oct, 04:00 PM-05:00 PM',
-        createdAt: 'Sat, 03 Oct 05:07 PM',
-      },
-      {
-        id: '4',
-        userName: 'Ms. Khushi',
-        userRole: 'Admin',
-        eventType: 'Session',
-        action: 'Session created',
-        details: 'Course: Prishita HT, Prishita-IG-G10-Phy-UnboundYou 17 Oct, 04:00 PM-05:00 PM',
-        createdAt: 'Sat, 03 Oct 05:07 PM',
-      },
-      {
-        id: '5',
-        userName: 'Ms. Khushi',
-        userRole: 'Admin',
-        eventType: 'Session',
-        action: 'Session created',
-        details: 'Course: Prishita HT, Prishita-IG-G10-Phy-UnboundYou 10 Oct, 04:00 PM-05:00 PM',
-        createdAt: 'Sat, 03 Oct 05:07 PM',
-      },
-      {
-        id: '6',
-        userName: 'Ms. Khushi',
-        userRole: 'Admin',
-        eventType: 'Session',
-        action: 'Session created',
-        details: 'Course: Vivaan-IG-G-8-French/Math-UnboundYou(1:1), French-Math',
-        createdAt: 'Sat, 03 Oct 05:05 PM',
-      },
-    ];
+    let logs = data?.logs ?? [];
 
     if (logCategory !== 'all') {
-      logs = logs.filter((l) => l.eventType.toLowerCase() === logCategory.toLowerCase());
+      logs = logs.filter((l) => (l.eventType || '').toLowerCase() === logCategory.toLowerCase());
     }
 
     if (filterAction !== 'all') {
-      logs = logs.filter((l) => l.action.toLowerCase() === filterAction.toLowerCase());
+      logs = logs.filter((l) => (l.action || '').toLowerCase() === filterAction.toLowerCase());
     }
 
     return logs;
@@ -300,15 +227,15 @@ export function AnalyticsWorkspaceClient() {
     const formattedItem: CalendarSessionItem = {
       id: s.id,
       title: s.title || s.courseName || 'Class Session',
-      topic: s.topic || s.title || 'Personalized Coaching Session',
-      courseName: s.courseName || 'UnboundYou Personalized Course',
-      educatorName: s.educatorName || 'Abir Sir',
+      topic: s.topic || s.title || 'Session',
+      courseName: s.courseName || 'Course',
+      educatorName: s.educatorName || 'Unassigned',
       status: s.status || 'scheduled',
       scheduledAt: s.scheduledAt,
       durationMin: s.durationMin || 60,
-      zoomMeetingUrl: s.meetingUrl || 'https://zoom.us/j/demo',
+      zoomMeetingUrl: s.zoomMeetingUrl || s.meetingUrl || undefined,
       recordingUrl: s.recordingUrl,
-      aiSummary: s.aiSummary || 'The session focused on physics concepts related to momentum, energy transfer, and motion. Abir and Prishita discussed questions involving decelerating...',
+      aiSummary: s.aiSummary || undefined,
       creditsConsumed: s.creditsConsumed || '1.0',
     };
 
@@ -391,28 +318,24 @@ export function AnalyticsWorkspaceClient() {
 
   // Generate smooth SVG path for spline area chart
   const renderAreaChart = () => {
-    const rawPoints =
+    const points =
       chartMetric === 'learners'
         ? data?.overview.chartData.learners || []
         : data?.overview.chartData.sessions || [];
 
-    const points =
-      rawPoints.length > 0
-        ? rawPoints
-        : [
-            { date: '13 Jul', count: 1 },
-            { date: '20 Jul', count: 0 },
-            { date: '27 Jul', count: 1 },
-            { date: '03 Aug', count: 1 },
-            { date: '10 Aug', count: 1 },
-            { date: '17 Aug', count: 0 },
-            { date: '24 Aug', count: 0 },
-            { date: '31 Aug', count: 2 },
-            { date: '07 Sep', count: 1 },
-            { date: '14 Sep', count: 3 },
-            { date: '21 Sep', count: 2 },
-            { date: '28 Sep', count: 1 },
-          ];
+    if (points.length === 0) {
+      return (
+        <div className="h-[280px] flex flex-col items-center justify-center text-center border border-dashed border-gray-200 dark:border-gray-800 rounded-xl">
+          <CalendarIcon className="w-8 h-8 text-gray-300 dark:text-gray-600 mb-2" />
+          <p className="text-sm font-semibold text-gray-700 dark:text-gray-300">
+            No {chartMetric} activity data yet
+          </p>
+          <p className="text-xs text-gray-400 mt-1">
+            Trend data will appear here once {chartMetric} activity is recorded.
+          </p>
+        </div>
+      );
+    }
 
     const maxVal = Math.max(4, ...points.map((p) => p.count));
     const width = 760;
@@ -426,7 +349,7 @@ export function AnalyticsWorkspaceClient() {
     const chartH = height - paddingTop - paddingBottom;
 
     const coords = points.map((p, idx) => {
-      const x = paddingLeft + (idx / (points.length - 1)) * chartW;
+      const x = paddingLeft + (points.length > 1 ? idx / (points.length - 1) : 0.5) * chartW;
       const y = paddingTop + chartH - (p.count / maxVal) * chartH;
       return { x, y, label: p.date, value: p.count };
     });
@@ -554,7 +477,7 @@ export function AnalyticsWorkspaceClient() {
                   </div>
                   <div>
                     <div className="text-2xl font-bold text-gray-900 dark:text-gray-100">
-                      {data?.overview.totalCourses ?? 23}
+                      {data?.overview.totalCourses ?? 0}
                     </div>
                     <div className="text-sm font-medium text-gray-500 dark:text-gray-400">Course</div>
                   </div>
@@ -566,7 +489,7 @@ export function AnalyticsWorkspaceClient() {
                   </div>
                   <div>
                     <div className="text-2xl font-bold text-gray-900 dark:text-gray-100">
-                      {data?.overview.totalLearners ?? 30}
+                      {data?.overview.totalLearners ?? 0}
                     </div>
                     <div className="text-sm font-medium text-gray-500 dark:text-gray-400">Learner</div>
                   </div>
@@ -621,7 +544,7 @@ export function AnalyticsWorkspaceClient() {
                         </div>
                         <div>
                           <div className="text-base font-bold text-gray-900 dark:text-gray-100">
-                            {data?.overview.todayStats.scheduled ?? 6}
+                            {data?.overview.todayStats.scheduled ?? 0}
                           </div>
                           <div className="text-xs text-gray-500 dark:text-gray-400 font-medium">Scheduled</div>
                         </div>
@@ -660,7 +583,7 @@ export function AnalyticsWorkspaceClient() {
                         </div>
                         <div>
                           <div className="text-base font-bold text-gray-900 dark:text-gray-100">
-                            {data?.overview.todayStats.completed ?? 2}
+                            {data?.overview.todayStats.completed ?? 0}
                           </div>
                           <div className="text-xs text-gray-500 dark:text-gray-400 font-medium">Completed</div>
                         </div>
@@ -805,10 +728,7 @@ export function AnalyticsWorkspaceClient() {
 
                               <td className="py-4 px-6">
                                 <div className="font-medium text-gray-800 dark:text-gray-200">
-                                  {s.educatorName || 'Abir Sir'}
-                                </div>
-                                <div className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">
-                                  Ms. Khushi
+                                  {s.educatorName || 'Unassigned'}
                                 </div>
                               </td>
 
@@ -1161,7 +1081,20 @@ export function AnalyticsWorkspaceClient() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100 dark:divide-gray-800/60">
-                      {filteredEducators.map((edu) => (
+                      {filteredEducators.length === 0 ? (
+                        <tr>
+                          <td colSpan={9} className="py-16 text-center">
+                            <Users className="w-8 h-8 text-gray-300 dark:text-gray-600 mx-auto mb-2" />
+                            <p className="text-sm font-semibold text-gray-700 dark:text-gray-300">
+                              No educators found
+                            </p>
+                            <p className="text-xs text-gray-400 mt-1">
+                              Educator activity metrics will appear here once sessions are logged.
+                            </p>
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredEducators.map((edu) => (
                         <tr
                           key={edu.id}
                           className="hover:bg-gray-50/80 dark:hover:bg-gray-800/40 transition-colors group"
@@ -1220,7 +1153,8 @@ export function AnalyticsWorkspaceClient() {
                             {edu.resources ?? 0}
                           </td>
                         </tr>
-                      ))}
+                      ))
+                      )}
                     </tbody>
                   </table>
                 </div>
@@ -1283,7 +1217,20 @@ export function AnalyticsWorkspaceClient() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100 dark:divide-gray-800/60">
-                      {filteredLearners.map((lrn) => (
+                      {filteredLearners.length === 0 ? (
+                        <tr>
+                          <td colSpan={8} className="py-16 text-center">
+                            <Users className="w-8 h-8 text-gray-300 dark:text-gray-600 mx-auto mb-2" />
+                            <p className="text-sm font-semibold text-gray-700 dark:text-gray-300">
+                              No learners found
+                            </p>
+                            <p className="text-xs text-gray-400 mt-1">
+                              Learner activity metrics will appear here once learners enroll and attend sessions.
+                            </p>
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredLearners.map((lrn) => (
                         <tr
                           key={lrn.id}
                           className="hover:bg-gray-50/80 dark:hover:bg-gray-800/40 transition-colors group"
@@ -1335,7 +1282,8 @@ export function AnalyticsWorkspaceClient() {
                             {lrn.assessments ?? 0}
                           </td>
                         </tr>
-                      ))}
+                      ))
+                      )}
                     </tbody>
                   </table>
                 </div>
@@ -1460,7 +1408,20 @@ export function AnalyticsWorkspaceClient() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100 dark:divide-gray-800/60">
-                      {filteredLogs.map((log) => (
+                      {filteredLogs.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="py-16 text-center">
+                            <FileText className="w-8 h-8 text-gray-300 dark:text-gray-600 mx-auto mb-2" />
+                            <p className="text-sm font-semibold text-gray-700 dark:text-gray-300">
+                              No activity logs found
+                            </p>
+                            <p className="text-xs text-gray-400 mt-1">
+                              Audit logs and platform events will appear here as activity occurs.
+                            </p>
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredLogs.map((log) => (
                         <tr
                           key={log.id}
                           className="hover:bg-gray-50/80 dark:hover:bg-gray-800/40 transition-colors group"
@@ -1510,7 +1471,8 @@ export function AnalyticsWorkspaceClient() {
                             {log.createdAt}
                           </td>
                         </tr>
-                      ))}
+                      ))
+                      )}
                     </tbody>
                   </table>
                 </div>

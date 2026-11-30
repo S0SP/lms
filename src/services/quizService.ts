@@ -71,6 +71,9 @@ export const quizService = {
   },
 
   async saveDraftAttempt(attemptId: string, learnerId: string, answers: { questionId: string; answerJson: any }[]) {
+    if (!answers || !Array.isArray(answers)) {
+      throw new Error('Answers array is required');
+    }
     return await quizRepository.saveDraftAttempt(attemptId, learnerId, answers);
   },
 };

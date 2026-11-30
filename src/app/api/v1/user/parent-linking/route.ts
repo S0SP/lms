@@ -1,9 +1,25 @@
 import { NextRequest } from 'next/server';
-import { requireAuth, apiSuccess, apiError } from '@/lib/api';
+import { z } from 'zod';
+import { requireAuth, apiSuccess, apiError, parseBody } from '@/lib/api';
 import { db } from '@/lib/drizzle';
 import { parentProfiles, users } from '@/db/schema';
-import { eq, or, and, ilike } from 'drizzle-orm';
+import { eq, and } from 'drizzle-orm';
 import { sendParentInvite } from '@/lib/email';
+import { authLimiter } from '@/middleware/rateLimiter';
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const parentLinkSchema = z.object({
+  inviteCode: z.string().trim().min(1).optional(),
+  code: z.string().trim().min(1).optional(),
+  relationship: z.string().trim().min(1).max(50).optional(),
+});
+
+const learnerInviteSchema = z.object({
+  email: z.string().trim().email('Valid parent email is required'),
+  name: z.string().trim().min(1).max(100).optional(),
+  relationship: z.string().trim().min(1).max(50).optional(),
+});
 
 // GET /api/v1/user/parent-linking
 // Returns the caller's linked parents (if learner) or linked children (if parent).
@@ -32,7 +48,7 @@ export async function GET(req: NextRequest) {
       return apiSuccess(children);
     }
 
-    if (role !== 'learner' && role !== 'student') {
+    if (role !== 'learner') {
       return apiError('Only learner or parent accounts have linked relationships', 400);
     }
 
@@ -61,29 +77,42 @@ export async function POST(req: NextRequest) {
   if (error || !session?.user?.id) return error || apiError('Unauthorized', 401);
 
   const userId = session.user.id;
-  const userEmail = session.user.email?.toLowerCase();
-  const userName = session.user.name || 'Parent';
   const role = (session.user as { role?: string }).role;
 
-  try {
-    const body = await req.json();
+  const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || req.headers.get('x-real-ip') || 'unknown';
+  const rl = await authLimiter.limit(`parent-linking:${ip}:${userId}`);
+  if (!rl.success) {
+    return apiError('Too many linking attempts. Please try again later.', 429);
+  }
 
-    // ─── Case 1: Parent linking a child / learner via invite code or email ─────────────
+  try {
+    // ─── Case 1: Parent linking a child / learner via high-entropy invite token ──────
     if (role === 'parent') {
-      const inviteCode = (body.inviteCode || body.code || body.email || '').trim();
-      if (!inviteCode) {
-        return apiError('Learner invite code or email is required', 400);
+      const { data: body, error: parseError } = await parseBody(req, parentLinkSchema);
+      if (parseError || !body) return parseError || apiError('Invalid request body', 400);
+
+      const inviteCode = (body.inviteCode || body.code || '').trim();
+      if (!inviteCode || !UUID_REGEX.test(inviteCode)) {
+        return apiError('A valid high-entropy learner invite code is required.', 400);
       }
 
-      // Check if code matches learner email, login pin, or user id
-      const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(inviteCode);
+      const [invite] = await db
+        .select({
+          id: parentProfiles.id,
+          userId: parentProfiles.userId,
+          learnerId: parentProfiles.learnerId,
+          relationship: parentProfiles.relationship,
+        })
+        .from(parentProfiles)
+        .where(eq(parentProfiles.id, inviteCode))
+        .limit(1);
 
-      const conditions = [
-        eq(users.email, inviteCode.toLowerCase()),
-        eq(users.loginPin, inviteCode),
-      ];
-      if (isUUID) {
-        conditions.push(eq(users.id, inviteCode));
+      if (!invite) {
+        return apiError('Invalid or expired invite code. Please check with your learner or administrator.', 404);
+      }
+
+      if (invite.userId && invite.userId !== userId) {
+        return apiError('This invite code has already been claimed.', 409);
       }
 
       const [matchedLearner] = await db
@@ -93,76 +122,65 @@ export async function POST(req: NextRequest) {
           email: users.email,
         })
         .from(users)
-        .where(and(eq(users.role, 'learner'), or(...conditions)))
+        .where(and(eq(users.id, invite.learnerId), eq(users.role, 'learner')))
         .limit(1);
 
       if (!matchedLearner) {
-        return apiError('No learner found matching this invite code or email. Please check with your administrator.', 404);
+        return apiError('Associated learner account not found.', 404);
       }
 
-      // Check if already linked
-      const [existingLink] = await db
-        .select()
-        .from(parentProfiles)
-        .where(
-          and(
-            eq(parentProfiles.learnerId, matchedLearner.id),
-            or(
-              eq(parentProfiles.userId, userId),
-              userEmail ? eq(parentProfiles.email, userEmail) : undefined
-            )
-          )
-        )
-        .limit(1);
-
-      if (existingLink) {
-        if (!existingLink.userId) {
-          await db
-            .update(parentProfiles)
-            .set({ userId })
-            .where(eq(parentProfiles.id, existingLink.id));
-        }
+      if (invite.userId === userId) {
         return apiSuccess({ message: 'Learner already linked to your profile', learner: matchedLearner });
       }
 
-      // Create new parent-learner relationship
-      const [newLink] = await db
-        .insert(parentProfiles)
-        .values({
+      const [updatedLink] = await db
+        .update(parentProfiles)
+        .set({
           userId,
-          learnerId: matchedLearner.id,
-          name: userName,
-          email: userEmail || `parent.${Date.now()}@unboundyou.local`,
-          relationship: body.relationship || 'parent',
+          ...(body.relationship ? { relationship: body.relationship } : {}),
         })
+        .where(eq(parentProfiles.id, invite.id))
         .returning();
 
-      return apiSuccess({ message: 'Successfully linked learner', link: newLink, learner: matchedLearner }, undefined, 201);
+      return apiSuccess(
+        { message: 'Successfully linked learner', link: updatedLink, learner: matchedLearner },
+        undefined,
+        201,
+      );
     }
 
-    // ─── Case 2: Learner linking a parent ──────────────────────────────────────────
-    if (role !== 'learner' && role !== 'student') {
+    // ─── Case 2: Learner inviting / linking a parent ─────────────────────────────────
+    if (role !== 'learner') {
       return apiError('Unauthorized role for linking', 403);
     }
 
-    const { email, name, relationship } = body;
-    if (!email || typeof email !== 'string') {
-      return apiError('Parent email is required');
-    }
+    const { data: body, error: parseError } = await parseBody(req, learnerInviteSchema);
+    if (parseError || !body) return parseError || apiError('Invalid request body', 400);
 
-    const parentName = name || email.split('@')[0];
+    const normalizedEmail = body.email.toLowerCase().trim();
+    const parentName = body.name || normalizedEmail.split('@')[0];
+
+    const [duplicate] = await db
+      .select({ id: parentProfiles.id })
+      .from(parentProfiles)
+      .where(and(eq(parentProfiles.learnerId, userId), eq(parentProfiles.email, normalizedEmail)))
+      .limit(1);
+
+    if (duplicate) {
+      return apiError('This parent email is already linked or invited.', 409);
+    }
 
     const [newParent] = await db
       .insert(parentProfiles)
       .values({
         learnerId: userId,
         name: parentName,
-        email: email.toLowerCase(),
-        relationship: relationship || 'parent',
+        email: normalizedEmail,
+        relationship: body.relationship || 'parent',
       })
       .returning();
 
-    // Fetch student's name to personalize invitation email
+    // Fetch learner's name to personalize invitation email
     const [learner] = await db
       .select({ name: users.name })
       .from(users)
@@ -170,7 +188,7 @@ export async function POST(req: NextRequest) {
       .limit(1);
 
     sendParentInvite({
-      to: email.toLowerCase(),
+      to: normalizedEmail,
       name: parentName,
       learnerName: learner?.name || session.user.name || 'your scholar',
     }).catch((emailErr) => console.error('[Parent Linking] Email invite error:', emailErr));

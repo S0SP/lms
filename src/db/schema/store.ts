@@ -7,6 +7,7 @@ import {
   numeric,
   jsonb,
   index,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import { orgs } from './orgs';
 import { users } from './users';
@@ -67,7 +68,7 @@ export const paymentTransactions = pgTable(
   },
   (t) => [
     index('payment_tx_enrollment_idx').on(t.enrollmentId),
-    index('payment_tx_provider_ref_idx').on(t.providerRefId),
+    uniqueIndex('payment_tx_provider_ref_uq').on(t.provider, t.providerRefId),
     index('payment_tx_status_idx').on(t.status),
   ],
 );

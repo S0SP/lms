@@ -2,6 +2,12 @@ import { type NextRequest } from 'next/server';
 import { requireAuth, apiError } from '@/lib/api';
 import { payoutService } from '@/services/payoutService';
 
+function sanitizeCsvCell(value: unknown): string {
+  const raw = value === null || value === undefined ? '' : String(value);
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
 export async function GET(req: NextRequest) {
   const { session, error } = await requireAuth(['owner', 'admin', 'educator']);
   if (error || !session?.user?.id) return error || apiError('Unauthorized', 401);
@@ -24,14 +30,14 @@ export async function GET(req: NextRequest) {
 
     const headers = ['Payout ID', 'Period', 'Status', 'Sessions Delivered', 'Amount', 'Currency', 'Paid At', 'Created At'];
     const rows = payouts.map((p: any) => [
-      `"${p.id || ''}"`,
-      `"${p.period || p.monthYear || 'Monthly'}"`,
-      `"${p.status || 'pending'}"`,
-      p.totalSessions || p.sessionCount || 0,
-      p.amount || 0,
-      `"${p.currency || 'INR'}"`,
-      `"${p.paidAt ? new Date(p.paidAt).toISOString() : 'N/A'}"`,
-      `"${p.createdAt ? new Date(p.createdAt).toISOString() : new Date().toISOString()}"`,
+      sanitizeCsvCell(p.id || ''),
+      sanitizeCsvCell(p.cyclePeriod || 'Monthly'),
+      sanitizeCsvCell(p.status || 'in_review'),
+      p.sessionCount ?? 0,
+      sanitizeCsvCell(p.amount ?? 0),
+      sanitizeCsvCell(p.currency || 'INR'),
+      sanitizeCsvCell(p.payoutDate ? new Date(p.payoutDate).toISOString() : 'N/A'),
+      sanitizeCsvCell(p.createdAt ? new Date(p.createdAt).toISOString() : new Date().toISOString()),
     ]);
 
     const csvContent = [headers.join(','), ...rows.map((r: any[]) => r.join(','))].join('\n');

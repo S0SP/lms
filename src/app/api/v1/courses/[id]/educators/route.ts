@@ -1,8 +1,15 @@
 import { type NextRequest } from 'next/server';
-import { requireAuth, apiSuccess, apiError } from '@/lib/api';
+import { z } from 'zod';
+import { requireAuth, apiSuccess, apiError, parseBody } from '@/lib/api';
+import { canAccessCourse, canManageCourse } from '@/lib/authz';
 import { db } from '@/lib/drizzle';
 import { courseEducators, users } from '@/db/schema';
 import { eq, and } from 'drizzle-orm';
+
+const assignEducatorSchema = z.object({
+  educatorId: z.string().uuid(),
+  payoutRateOverride: z.union([z.number(), z.string()]).nullable().optional(),
+});
 
 // GET /api/v1/courses/[id]/educators
 export async function GET(
@@ -13,6 +20,13 @@ export async function GET(
   if (error) return error;
 
   const { id: courseId } = await params;
+  const userId = session!.user!.id as string;
+  const role = (session!.user as any).role as string;
+
+  const allowed = await canAccessCourse(userId, role, courseId);
+  if (!allowed) return apiError('Forbidden', 403);
+
+  const canViewPayout = await canManageCourse(userId, role, courseId);
 
   const assigned = await db
     .select({
@@ -27,6 +41,17 @@ export async function GET(
     .innerJoin(users, eq(courseEducators.educatorId, users.id))
     .where(eq(courseEducators.courseId, courseId));
 
+  if (!canViewPayout) {
+    return apiSuccess(
+      assigned.map((e) => ({
+        id: e.id,
+        name: e.name,
+        avatarUrl: e.avatarUrl,
+        assignedAt: e.assignedAt,
+      }))
+    );
+  }
+
   return apiSuccess(assigned);
 }
 
@@ -35,15 +60,18 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { session, error } = await requireAuth(['owner', 'admin', 'educator']);
+  const { session, error } = await requireAuth(['owner', 'admin']);
   if (error) return error;
 
   const { id: courseId } = await params;
-  const body = await req.json();
-  const educatorId = body.educatorId;
-  const payoutRateOverride = body.payoutRateOverride !== undefined ? String(body.payoutRateOverride) : null;
+  const { data: parsedBody, error: bodyError } = await parseBody(req, assignEducatorSchema);
+  if (bodyError || !parsedBody) return bodyError!;
 
-  if (!educatorId) return apiError('educatorId is required', 400);
+  const { educatorId } = parsedBody;
+  const payoutRateOverride =
+    parsedBody.payoutRateOverride !== undefined && parsedBody.payoutRateOverride !== null
+      ? String(parsedBody.payoutRateOverride)
+      : null;
 
   // Check if already assigned
   const [existing] = await db
@@ -78,7 +106,7 @@ export async function DELETE(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { session, error } = await requireAuth(['owner', 'admin', 'educator']);
+  const { session, error } = await requireAuth(['owner', 'admin']);
   if (error) return error;
 
   const { id: courseId } = await params;

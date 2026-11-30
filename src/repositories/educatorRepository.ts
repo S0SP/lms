@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { db } from '@/lib/drizzle';
 import { users, educatorProfiles, tags, educatorTags } from '@/db/schema';
 import { eq, ilike, or, and, desc, sql } from 'drizzle-orm';
@@ -69,7 +70,7 @@ export const educatorRepository = {
     if (existing) throw new Error('A user with this email already exists.');
 
     return await db.transaction(async (tx) => {
-      const tempPassword = Math.random().toString(36).slice(-12);
+      const tempPassword = crypto.randomBytes(16).toString('base64url');
       const passwordHash = await hash(tempPassword);
 
       const [user] = await tx

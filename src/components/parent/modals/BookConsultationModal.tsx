@@ -13,7 +13,7 @@ interface BookConsultationModalProps {
 
 export default function BookConsultationModal({ isOpen, onClose, onSuccess }: BookConsultationModalProps) {
   const { data: session } = useSession();
-  const [child, setChild] = useState('Aarav M.');
+  const [child, setChild] = useState('');
   const [subject, setSubject] = useState('IGCSE Mathematics');
   const [date, setDate] = useState(() => {
     const d = new Date();
@@ -23,17 +23,17 @@ export default function BookConsultationModal({ isOpen, onClose, onSuccess }: Bo
   const [time, setTime] = useState('10:00');
   const [notes, setNotes] = useState('');
   const [loading, setLoading] = useState(false);
+  const [loadingChildren, setLoadingChildren] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
 
-  const [childrenOptions, setChildrenOptions] = useState<{ value: string; label: string }[]>([
-    { value: 'Aarav M.', label: 'Aarav M.' },
-    { value: 'Isha M.', label: 'Isha M.' },
-  ]);
+  const [childrenOptions, setChildrenOptions] = useState<{ value: string; label: string }[]>([]);
 
   useEffect(() => {
     if (!isOpen) return;
-    // Fetch real linked children if available
+    setLoadingChildren(true);
+    setError(null);
+    // Fetch real linked children
     fetch('/api/v1/user/parent-linking')
       .then((res) => res.json())
       .then((json) => {
@@ -44,17 +44,34 @@ export default function BookConsultationModal({ isOpen, onClose, onSuccess }: Bo
           }));
           setChildrenOptions(opts);
           setChild(opts[0].value);
+        } else {
+          setChildrenOptions([]);
+          setChild('');
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        setChildrenOptions([]);
+        setChild('');
+      })
+      .finally(() => setLoadingChildren(false));
   }, [isOpen]);
 
   if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!child) {
+      setError('Please select a linked child before booking');
+      return;
+    }
     if (!date || !time) {
       setError('Please select date and time for consultation');
+      return;
+    }
+
+    const userEmail = session?.user?.email;
+    if (!userEmail) {
+      setError('Your account email is required to book a consultation.');
       return;
     }
 
@@ -63,7 +80,6 @@ export default function BookConsultationModal({ isOpen, onClose, onSuccess }: Bo
       setError(null);
 
       const slotAt = new Date(`${date}T${time}:00`).toISOString();
-      const userEmail = session?.user?.email || 'parent@unboundyou.local';
       const userName = session?.user?.name || child;
 
       const res = await fetch('/api/v1/consultations', {
@@ -133,12 +149,22 @@ export default function BookConsultationModal({ isOpen, onClose, onSuccess }: Bo
           
           <div>
             <label className="block text-[13px] font-medium text-gray-700 dark:text-gray-300 mb-1.5">Child</label>
-            <CustomSelect
-              value={child}
-              onChange={(val) => setChild(val)}
-              options={childrenOptions}
-              placeholder="Select child"
-            />
+            {loadingChildren ? (
+              <div className="px-3 py-2 text-xs text-gray-500 dark:text-gray-400 border border-gray-200 dark:border-gray-700 rounded-md">
+                Loading linked children...
+              </div>
+            ) : childrenOptions.length === 0 ? (
+              <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-700 dark:text-amber-300">
+                No linked child profiles found on your account. Please contact the admin to link your child before booking a consultation.
+              </div>
+            ) : (
+              <CustomSelect
+                value={child}
+                onChange={(val) => setChild(val)}
+                options={childrenOptions}
+                placeholder="Select child"
+              />
+            )}
           </div>
           
           <div>
@@ -210,7 +236,7 @@ export default function BookConsultationModal({ isOpen, onClose, onSuccess }: Bo
             </button>
             <button 
               type="submit"
-              disabled={loading || success}
+              disabled={loading || success || loadingChildren || childrenOptions.length === 0}
               className="px-4 py-2 text-sm font-medium bg-blue-600 hover:bg-blue-700 text-white rounded-md transition-colors shadow-sm flex items-center gap-2 disabled:opacity-50"
             >
               {loading && <Loader2 className="w-4 h-4 animate-spin" />}

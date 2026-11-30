@@ -58,6 +58,10 @@ export async function GET(req: NextRequest, { params }: Params) {
   if (error) return error;
 
   const { id } = await params;
+  const role = (session!.user as any).role as string;
+  if (role === 'educator' && id !== session!.user!.id) {
+    return apiError('Forbidden', 403);
+  }
 
   // 1. Fetch user & educator profile
   const [educator] = await db

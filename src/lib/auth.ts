@@ -5,9 +5,10 @@ import { z } from 'zod';
 import { db } from '@/lib/drizzle';
 import { users, parentProfiles } from '@/db/schema';
 import { eq } from 'drizzle-orm';
-import { verify } from '@node-rs/argon2';
+import { verify, hash } from '@node-rs/argon2';
 import { config } from '@/config/unifiedConfig';
 import { authConfig } from '@/lib/auth.config';
+import { authLimiter } from '@/middleware/rateLimiter';
 
 const credentialsSchema = z.object({
   email: z.string().email(),
@@ -45,7 +46,12 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
 
         const { email, password, pin } = parsed.data;
         const lowerEmail = email.toLowerCase().trim();
-        const demoConfig = DEMO_ROLES[lowerEmail];
+
+        const rl = await authLimiter.limit(`login:${lowerEmail}`);
+        if (!rl.success) return null;
+
+        const demoAllowed = config.demo.enabled && !config.isProd;
+        const demoConfig = demoAllowed ? DEMO_ROLES[lowerEmail] : undefined;
         const rawInput = (pin || password || (credentials as any).pin || (credentials as any).password || '').trim();
 
         if (!rawInput) return null;
@@ -65,15 +71,15 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           .where(eq(users.email, lowerEmail))
           .limit(1);
 
-        // Auto-provision demo account if configured
-        if (!user && demoConfig) {
+        // Auto-provision demo account if configured and not in production
+        if (!user && demoAllowed && demoConfig) {
           const [created] = await db
             .insert(users)
             .values({
               email: lowerEmail,
               name: demoConfig.name,
               role: demoConfig.role,
-              loginPin: demoConfig.defaultPin || null,
+              loginPin: demoConfig.defaultPin ? await hash(demoConfig.defaultPin) : null,
               isActive: true,
             })
             .returning({
@@ -92,23 +98,50 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         if (!user || !user.isActive) return null;
 
         // 1. PIN-based check (Primary authentication for Students/Learners or PIN users)
-        if (user.loginPin && (rawInput === user.loginPin || rawInput === String(user.loginPin).trim())) {
-          await db
-            .update(users)
-            .set({ lastLoginAt: new Date(), updatedAt: new Date() })
-            .where(eq(users.id, user.id));
+        if (user.loginPin) {
+          const trimmedPin = String(user.loginPin).trim();
+          let pinValid = false;
 
-          return {
-            id: user.id,
-            email: user.email,
-            name: user.name,
-            role: user.role,
-            image: user.avatarUrl,
-          };
+          if (trimmedPin.startsWith('$argon2')) {
+            try {
+              pinValid = await verify(trimmedPin, rawInput);
+            } catch {
+              pinValid = false;
+            }
+          } else {
+            // Legacy plaintext PIN comparison with seamless Argon2id migration
+            pinValid = rawInput === trimmedPin;
+            if (pinValid) {
+              try {
+                const hashedPin = await hash(rawInput);
+                await db
+                  .update(users)
+                  .set({ loginPin: hashedPin, updatedAt: new Date() })
+                  .where(eq(users.id, user.id));
+              } catch {
+                // Non-fatal migration error
+              }
+            }
+          }
+
+          if (pinValid) {
+            await db
+              .update(users)
+              .set({ lastLoginAt: new Date(), updatedAt: new Date() })
+              .where(eq(users.id, user.id));
+
+            return {
+              id: user.id,
+              email: user.email,
+              name: user.name,
+              role: user.role,
+              image: user.avatarUrl,
+            };
+          }
         }
 
-        // 2. Demo role login bypass
-        if (demoConfig) {
+        // 2. Demo role login bypass (only when demo mode is enabled outside production)
+        if (demoAllowed && demoConfig) {
           const validDemo =
             rawInput === '1234' ||
             rawInput === '8128' ||
@@ -191,8 +224,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           return true;
         }
 
-        // 3. Allow predefined demo accounts
-        if (DEMO_ROLES[email]) {
+        // 3. Allow predefined demo accounts only when demo mode is enabled outside production
+        if (config.demo.enabled && !config.isProd && DEMO_ROLES[email]) {
           return true;
         }
 
@@ -292,11 +325,30 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         }
       }
 
-      if (!token.role) {
-        token.role = 'learner';
+      if (!token.role || !token.id) {
+        return null;
       }
 
       return token;
+    },
+
+    async session({ session, token }) {
+      if (!token || !token.id || !token.role) {
+        throw new Error('Unauthorized: missing session role');
+      }
+      session.user.id = token.id as string;
+      (session.user as any).role = token.role;
+      const avatar = (token.picture as string) || (token as any).avatarUrl;
+      if (avatar) {
+        session.user.image = avatar;
+      }
+      if (token.name) {
+        session.user.name = token.name as string;
+      }
+      if (token.email) {
+        session.user.email = token.email as string;
+      }
+      return session;
     },
   },
 });

@@ -14,7 +14,11 @@ export async function GET(req: NextRequest) {
   if (error) return error;
 
   try {
-    const students = await reportRepository.listStudentsForReportGeneration();
+    const role = (session!.user as { role?: string }).role ?? '';
+    const userId = (session!.user as { id?: string }).id ?? '';
+    const students = await reportRepository.listStudentsForReportGeneration(
+      role === 'educator' ? userId : undefined,
+    );
     return apiSuccess({ students });
   } catch (err: any) {
     console.error('[reports/students] Failed to list students:', err);

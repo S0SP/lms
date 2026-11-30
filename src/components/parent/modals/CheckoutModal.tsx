@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { X, ShoppingCart, ShieldCheck, Loader2, CheckCircle2, AlertCircle } from 'lucide-react';
+import { X, ShoppingCart, ShieldCheck, Loader2, CheckCircle2, AlertCircle, CreditCard, Info } from 'lucide-react';
 import { useSession } from 'next-auth/react';
 
 interface CheckoutModalProps {
@@ -21,32 +21,37 @@ export default function CheckoutModal({
   isOpen, 
   onClose,
   onSuccess,
-  courseTitle = "Advanced Calculus & Mechanics",
+  courseTitle = '',
   courseId,
-  price = "₹24,000",
+  price = '',
   amount,
   credits,
-  purpose = "course_purchase",
+  purpose = 'course_purchase',
   learnerId,
 }: CheckoutModalProps) {
   const { data: session } = useSession();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
-  const [cardName, setCardName] = useState('Parent Scholar');
-  const [cardNumber, setCardNumber] = useState('•••• •••• •••• 4242');
-  const [expiry, setExpiry] = useState('12/28');
-  const [cvc, setCvc] = useState('•••');
 
   if (!isOpen) return null;
 
   // Calculate numeric amount from price string if not explicitly passed
-  const numericAmount = amount || (() => {
+  const numericAmount = amount ?? (() => {
+    if (!price) return 0;
     const cleaned = price.replace(/[^0-9.]/g, '');
-    return parseFloat(cleaned) || 24000;
+    return parseFloat(cleaned) || 0;
   })();
 
+  const displayTitle = courseTitle || (credits ? `${credits} Session Credits` : 'Course Enrollment');
+  const displayPrice = price || (numericAmount > 0 ? `₹${numericAmount.toLocaleString('en-IN')}` : '—');
+
   const handlePay = async () => {
+    if (!courseId && numericAmount <= 0) {
+      setError('Invalid payment amount. Please select a valid plan or credit pack.');
+      return;
+    }
+
     try {
       setLoading(true);
       setError(null);
@@ -56,7 +61,7 @@ export default function CheckoutModal({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          amount: numericAmount,
+          amount: numericAmount > 0 ? numericAmount : undefined,
           currency: 'INR',
           courseId,
           learnerId,
@@ -72,14 +77,18 @@ export default function CheckoutModal({
 
       const order = orderData.data;
 
-      // 2. Process payment (live Razorpay or simulated fallback)
-      if (typeof window !== 'undefined' && (window as any).Razorpay && !order.isSimulated) {
+      // 2. Process payment via Razorpay when live, or simulated flow only when explicitly in simulated order mode
+      if (!order.isSimulated) {
+        if (typeof window === 'undefined' || !(window as any).Razorpay) {
+          throw new Error('Razorpay payment gateway failed to load. Please refresh the page or contact Admin for assistance.');
+        }
+
         const options = {
           key: order.keyId,
           amount: Math.round(order.amount * 100),
           currency: order.currency,
           name: 'UnboundYou LMS',
-          description: courseTitle,
+          description: displayTitle,
           order_id: order.orderId,
           handler: async (response: any) => {
             const verifyRes = await fetch('/api/v1/payments/verify', {
@@ -107,8 +116,8 @@ export default function CheckoutModal({
             }
           },
           prefill: {
-            name: session?.user?.name || cardName,
-            email: session?.user?.email || 'parent@unboundyou.com',
+            name: session?.user?.name || '',
+            email: session?.user?.email || '',
           },
           theme: { color: '#2563EB' },
         };
@@ -118,7 +127,7 @@ export default function CheckoutModal({
         return;
       }
 
-      // Simulated payment confirmation (dev / test environment)
+      // Simulated payment confirmation (only when backend explicitly returns order.isSimulated === true)
       const verifyRes = await fetch('/api/v1/payments/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -190,71 +199,46 @@ export default function CheckoutModal({
             <h3 className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-3">Order Summary</h3>
             <div className="flex justify-between items-start mb-2">
               <div>
-                <p className="text-sm font-semibold text-gray-900 dark:text-gray-100">{courseTitle}</p>
+                <p className="text-sm font-semibold text-gray-900 dark:text-gray-100">{displayTitle}</p>
                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
                   {credits ? `${credits} Session Credits Pack` : 'Full Course Access'}
                 </p>
               </div>
-              <span className="text-sm font-bold text-gray-900 dark:text-gray-100">{price}</span>
+              <span className="text-sm font-bold text-gray-900 dark:text-gray-100">{displayPrice}</span>
             </div>
             
             <div className="border-t border-gray-200 dark:border-gray-700 mt-3 pt-3 flex justify-between items-center">
               <span className="text-sm font-semibold text-gray-900 dark:text-gray-100">Total</span>
-              <span className="text-lg font-bold text-blue-600 dark:text-blue-400">{price}</span>
+              <span className="text-lg font-bold text-blue-600 dark:text-blue-400">{displayPrice}</span>
             </div>
           </div>
 
-          {/* Payment Details */}
-          <div className="space-y-4">
+          {/* Payment Method */}
+          <div className="space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Payment Method</h3>
               <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded">
-                Razorpay / Card Secure
+                Razorpay Secure
               </span>
             </div>
-            
-            <div>
-              <label className="block text-[13px] font-medium text-gray-700 dark:text-gray-300 mb-1.5">Cardholder Name</label>
-              <input 
-                type="text" 
-                value={cardName}
-                onChange={(e) => setCardName(e.target.value)}
-                className="w-full px-3 py-2 bg-white dark:bg-[#161B26] border border-gray-200 dark:border-gray-700 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 text-sm text-gray-900 dark:text-gray-100"
-              />
-            </div>
-            
-            <div>
-              <label className="block text-[13px] font-medium text-gray-700 dark:text-gray-300 mb-1.5">Card Number</label>
-              <input 
-                type="text" 
-                value={cardNumber}
-                onChange={(e) => setCardNumber(e.target.value)}
-                placeholder="4242 •••• •••• 4242"
-                className="w-full px-3 py-2 bg-white dark:bg-[#161B26] border border-gray-200 dark:border-gray-700 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 text-sm font-mono text-gray-900 dark:text-gray-100"
-              />
+
+            <div className="p-4 rounded-lg border border-blue-200 dark:border-blue-900/50 bg-blue-50/50 dark:bg-blue-950/20 flex items-start gap-3">
+              <CreditCard className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
+              <div className="text-xs text-gray-700 dark:text-gray-300 space-y-1">
+                <p className="font-semibold text-gray-900 dark:text-gray-100">
+                  Pay securely via Razorpay
+                </p>
+                <p className="text-gray-500 dark:text-gray-400 leading-relaxed">
+                  Supports UPI, Credit/Debit Cards, NetBanking, and Wallets. Clicking Pay opens the encrypted Razorpay checkout window.
+                </p>
+              </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="block text-[13px] font-medium text-gray-700 dark:text-gray-300 mb-1.5">Expiry Date</label>
-                <input 
-                  type="text" 
-                  value={expiry}
-                  onChange={(e) => setExpiry(e.target.value)}
-                  placeholder="MM/YY"
-                  className="w-full px-3 py-2 bg-white dark:bg-[#161B26] border border-gray-200 dark:border-gray-700 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 text-sm font-mono text-gray-900 dark:text-gray-100"
-                />
-              </div>
-              <div>
-                <label className="block text-[13px] font-medium text-gray-700 dark:text-gray-300 mb-1.5">CVC</label>
-                <input 
-                  type="text" 
-                  value={cvc}
-                  onChange={(e) => setCvc(e.target.value)}
-                  placeholder="123"
-                  className="w-full px-3 py-2 bg-white dark:bg-[#161B26] border border-gray-200 dark:border-gray-700 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 text-sm font-mono text-gray-900 dark:text-gray-100"
-                />
-              </div>
+            <div className="p-3.5 rounded-lg border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-white/5 flex items-start gap-2.5">
+              <Info className="w-4 h-4 text-gray-500 dark:text-gray-400 shrink-0 mt-0.5" />
+              <p className="text-xs text-gray-600 dark:text-gray-400 leading-relaxed">
+                Prefer direct <strong className="text-gray-800 dark:text-gray-200">Bank Transfer / UPI</strong>? You can coordinate directly with Admin for a manual credit top-up.
+              </p>
             </div>
           </div>
         </div>
@@ -263,11 +247,11 @@ export default function CheckoutModal({
         <div className="flex flex-col gap-3 p-4 border-t border-gray-100 dark:border-gray-800 bg-gray-50 dark:bg-white/5 shrink-0">
           <button 
             onClick={handlePay}
-            disabled={loading || success}
+            disabled={loading || success || (!courseId && numericAmount <= 0)}
             className="w-full py-2.5 text-sm font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-md transition-colors shadow-sm flex items-center justify-center gap-2 disabled:opacity-50"
           >
             {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-            {loading ? 'Processing Payment...' : success ? 'Payment Successful' : `Pay ${price}`}
+            {loading ? 'Processing Payment...' : success ? 'Payment Successful' : `Pay ${displayPrice}`}
           </button>
           <div className="flex items-center justify-center gap-1.5 text-xs text-gray-500 dark:text-gray-400">
             <ShieldCheck className="w-4 h-4 text-green-500" />

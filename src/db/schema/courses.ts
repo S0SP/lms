@@ -15,6 +15,7 @@ import {
 import { sql } from 'drizzle-orm';
 import { orgs } from './orgs';
 import { users } from './users';
+import { sessions } from './sessions';
 
 // ─── Enums ────────────────────────────────────────────────────────────────────
 export const courseTypeEnum = pgEnum('course_type', ['one_on_one', 'group', 'recorded']);
@@ -132,7 +133,7 @@ export const creditLedger = pgTable(
     note: text('note'),
     // 'admin' = manual adjustment, 'session' = auto-deducted on session completion, 'system' = other
     source: text('source').notNull().default('admin'),
-    sessionId: uuid('session_id'), // optional FK to sessions.id (set null on delete)
+    sessionId: uuid('session_id').references(() => sessions.id, { onDelete: 'set null' }), // optional FK to sessions.id (set null on delete)
     adjustedBy: uuid('adjusted_by').references(() => users.id),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
@@ -218,11 +219,15 @@ export const courseBundles = pgTable('course_bundles', {
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
-export const courseBundleItems = pgTable('course_bundle_items', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  bundleId: uuid('bundle_id').references(() => courseBundles.id, { onDelete: 'cascade' }).notNull(),
-  courseId: uuid('course_id').references(() => courses.id, { onDelete: 'cascade' }).notNull(),
-});
+export const courseBundleItems = pgTable(
+  'course_bundle_items',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    bundleId: uuid('bundle_id').references(() => courseBundles.id, { onDelete: 'cascade' }).notNull(),
+    courseId: uuid('course_id').references(() => courses.id, { onDelete: 'cascade' }).notNull(),
+  },
+  (t) => [uniqueIndex('course_bundle_items_bundle_course_uq').on(t.bundleId, t.courseId)],
+);
 
 // ─── TypeScript inferred types ─────────────────────────────────────────────────
 export type Course = typeof courses.$inferSelect;

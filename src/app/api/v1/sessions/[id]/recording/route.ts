@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server';
 import { requireAuth, apiSuccess, apiError } from '@/lib/api';
+import { canAccessSession } from '@/lib/authz';
 import { sessionService } from '@/services/sessionService';
 import { getMeetingRecordings } from '@/lib/integrations/zoom';
 
@@ -11,10 +12,18 @@ export async function GET(req: NextRequest, { params }: Params) {
   if (error) return error;
 
   const { id } = await params;
+  const role = (session!.user as any).role as string;
+  const userId = session!.user!.id as string;
+
   const sess = await sessionService.getSessionById(id);
 
   if (!sess) {
     return apiError('Session not found', 404);
+  }
+
+  const allowed = await canAccessSession(userId, role, id);
+  if (!allowed) {
+    return apiError('Forbidden', 403);
   }
 
   let recordingData: any = null;
@@ -73,16 +82,17 @@ export async function GET(req: NextRequest, { params }: Params) {
     }
   }
 
-  // 2. Fallback for demonstration / local dev / mock sessions
   if (!recordingData) {
-    recordingData = {
-      playUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
+    return apiSuccess({
+      sessionId: sess.id,
+      title: sess.title,
+      topic: sess.topic,
+      status: sess.status,
+      scheduledAt: sess.scheduledAt,
+      available: false,
+      playUrl: null,
       downloadUrl: null,
-      duration: sess.durationMin || 60,
-      totalSize: 45000000,
-      isLiveZoom: false,
-      note: 'Playback preview for completed session.',
-    };
+    });
   }
 
   return apiSuccess({
@@ -91,6 +101,7 @@ export async function GET(req: NextRequest, { params }: Params) {
     topic: sess.topic,
     status: sess.status,
     scheduledAt: sess.scheduledAt,
+    available: true,
     ...recordingData,
   });
 }

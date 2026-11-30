@@ -1,8 +1,8 @@
 import { type NextRequest } from 'next/server';
 import { db } from '@/lib/drizzle';
 import { requireAuth, apiSuccess, apiError } from '@/lib/api';
-import { courseEnrollments, courses, credits, users, learnerProfiles } from '@/db/schema';
-import { eq, sql } from 'drizzle-orm';
+import { courseEnrollments, courseEducators, courses, credits, users, learnerProfiles, sessions, sessionAttendees } from '@/db/schema';
+import { eq, and, sql } from 'drizzle-orm';
 import { learnerService } from '@/services/learnerService';
 
 type Params = { params: Promise<{ id: string }> };
@@ -24,6 +24,27 @@ export async function GET(req: NextRequest, { params }: Params) {
       sql`SELECT 1 FROM parent_profiles WHERE user_id = ${userId} AND learner_id = ${id} LIMIT 1`
     );
     if (!parentCheck) return apiError('Forbidden', 403);
+  }
+
+  // Educator can only view learners enrolled in their courses or assigned to their sessions
+  if (role === 'educator') {
+    const [enrolledCheck] = await db
+      .select({ id: courseEnrollments.id })
+      .from(courseEnrollments)
+      .innerJoin(courseEducators, eq(courseEnrollments.courseId, courseEducators.courseId))
+      .where(and(eq(courseEducators.educatorId, userId), eq(courseEnrollments.learnerId, id)))
+      .limit(1);
+
+    if (!enrolledCheck) {
+      const [sessionCheck] = await db
+        .select({ id: sessions.id })
+        .from(sessions)
+        .innerJoin(sessionAttendees, eq(sessions.id, sessionAttendees.sessionId))
+        .where(and(eq(sessions.educatorId, userId), eq(sessionAttendees.learnerId, id)))
+        .limit(1);
+
+      if (!sessionCheck) return apiError('Forbidden', 403);
+    }
   }
 
   // Select profile — ONLY admin gets privateNote

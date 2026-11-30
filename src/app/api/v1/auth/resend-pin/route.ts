@@ -1,15 +1,21 @@
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
+import crypto from 'node:crypto';
+import { hash } from '@node-rs/argon2';
 import { db } from '@/lib/drizzle';
 import { users } from '@/db/schema';
 import { eq } from 'drizzle-orm';
 import { apiError, apiSuccess } from '@/lib/api';
 import { sendPinReminderEmail } from '@/lib/email';
 import { config } from '@/config/unifiedConfig';
+import { authLimiter } from '@/middleware/rateLimiter';
 
 const resendPinSchema = z.object({
   email: z.string().email('Please enter a valid email address'),
 });
+
+const GENERIC_SUCCESS_MESSAGE =
+  'If an eligible account exists for this email, a 4-digit PIN has been sent. Please check your inbox.';
 
 export async function POST(req: NextRequest) {
   try {
@@ -21,6 +27,11 @@ export async function POST(req: NextRequest) {
     }
 
     const lowerEmail = parsed.data.email.toLowerCase().trim();
+    const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || req.headers.get('x-real-ip') || 'unknown';
+    const rl = await authLimiter.limit(`resend-pin:${ip}:${lowerEmail}`);
+    if (!rl.success) {
+      return apiError('Too many PIN requests. Please try again later.', 429);
+    }
 
     // Look up user in database
     const [user] = await db
@@ -36,30 +47,22 @@ export async function POST(req: NextRequest) {
       .where(eq(users.email, lowerEmail))
       .limit(1);
 
-    if (!user) {
-      return apiError('No account found with this email. Please contact UnboundYou administration.', 404);
+    // Prevent account, status, or role enumeration by returning generic 200
+    if (!user || !user.isActive || user.role !== 'learner') {
+      return apiSuccess({
+        success: true,
+        message: GENERIC_SUCCESS_MESSAGE,
+      });
     }
 
-    if (!user.isActive) {
-      return apiError('This account has been deactivated. Please contact support.', 403);
-    }
-
-    // If account is educator or parent, remind them to use Google SSO
-    if (user.role === 'educator') {
-      return apiError('Your educator account uses Google Sign In. Please click "Continue with Google".', 400);
-    }
-
-    if (user.role === 'parent') {
-      return apiError('Your parent account uses Google Sign In. Please click "Continue with Google".', 400);
-    }
-
-    // Generate PIN if not set
-    let pin = user.loginPin;
-    if (!pin) {
-      pin = Math.floor(1000 + Math.random() * 9000).toString();
+    // Generate a fresh 4-digit PIN if unset or already hashed (cannot recover hashed PIN)
+    let rawPin = user.loginPin;
+    if (!rawPin || rawPin.startsWith('$argon2')) {
+      rawPin = crypto.randomInt(1000, 10000).toString();
+      const hashedPin = await hash(rawPin);
       await db
         .update(users)
-        .set({ loginPin: pin, updatedAt: new Date() })
+        .set({ loginPin: hashedPin, updatedAt: new Date() })
         .where(eq(users.id, user.id));
     }
 
@@ -67,13 +70,13 @@ export async function POST(req: NextRequest) {
     await sendPinReminderEmail({
       to: user.email,
       name: user.name,
-      pin,
+      pin: rawPin,
       loginUrl: `${config.appUrl}/login`,
     }).catch((err) => console.error('[resend-pin] Failed to send email:', err));
 
     return apiSuccess({
       success: true,
-      message: 'Your 4-digit PIN has been emailed to you. Please check your inbox.',
+      message: GENERIC_SUCCESS_MESSAGE,
     });
   } catch (error: any) {
     console.error('[resend-pin] Error:', error);

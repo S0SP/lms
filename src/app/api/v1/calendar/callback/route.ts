@@ -1,8 +1,12 @@
 import { type NextRequest, NextResponse } from 'next/server';
-import { exchangeCalendarAuthCode } from '@/lib/integrations/googleCalendar';
+import { requireAuth } from '@/lib/api';
+import { exchangeCalendarAuthCode, verifyCalendarOAuthState } from '@/lib/integrations/googleCalendar';
 import { config } from '@/config/unifiedConfig';
 
 export async function GET(req: NextRequest) {
+  const { session, error: authError } = await requireAuth(['owner', 'admin', 'educator']);
+  if (authError) return authError;
+
   const { searchParams } = new URL(req.url);
   const code = searchParams.get('code');
   const state = searchParams.get('state');
@@ -16,11 +20,17 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const parsedState = JSON.parse(Buffer.from(state, 'base64url').toString('utf8'));
-    const educatorId = parsedState.educatorId;
+    const parsedState = verifyCalendarOAuthState(state, 10 * 60 * 1000);
+    if (!parsedState) {
+      return NextResponse.redirect(`${redirectBase}?error=invalid_or_expired_state`);
+    }
 
-    if (!educatorId) {
-      return NextResponse.redirect(`${redirectBase}?error=invalid_state`);
+    const educatorId = parsedState.educatorId;
+    const role = (session!.user as any).role as string;
+    const currentUserId = session!.user!.id as string;
+
+    if (role !== 'owner' && role !== 'admin' && currentUserId !== educatorId) {
+      return NextResponse.redirect(`${redirectBase}?error=forbidden_state_mismatch`);
     }
 
     const redirectUri = config.googleCalendar.redirectUri || `${req.nextUrl.origin}/api/v1/calendar/callback`;

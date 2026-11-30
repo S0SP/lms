@@ -637,12 +637,12 @@ export default async function AdminSettingsPage({ searchParams }: PageProps) {
                           Powers automatic session summaries, multi-question quizzes, and revision notes.
                         </p>
                         <p className="text-xs font-mono text-gray-400 dark:text-gray-500 mt-1">
-                          Model: {config.gemini.model || 'gemini-2.5-flash'}
+                          Model: {config.gemini.model || 'gemini-3.6-flash'}
                         </p>
                       </div>
                     </div>
                     <div className="flex items-center gap-3">
-                      {config.gemini.apiKey || config.anthropic.apiKey ? (
+                      {config.gemini.enabled ? (
                         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400">
                           <CheckCircle2 className="w-3.5 h-3.5" />
                           Ready

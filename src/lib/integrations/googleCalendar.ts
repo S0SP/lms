@@ -24,9 +24,21 @@ const CALENDAR_SCOPES = [
 
 // ─── AES-256-GCM Token Encryption ─────────────────────────────────────────────
 
+const PLACEHOLDER_SECRET_RE =
+  /^(development_secret_do_not_use_in_prod|dummy[_-]|your-|xxx|placeholder|generate-with|changeme)/i;
+
+function getKeyMaterial(): string {
+  const secret = config.auth.tokenEncryptionKey || config.auth.authSecret;
+  if (!secret || (config.isProd && PLACEHOLDER_SECRET_RE.test(secret.trim()))) {
+    throw new Error(
+      'TOKEN_ENCRYPTION_KEY or AUTH_SECRET must be configured with a non-placeholder secret',
+    );
+  }
+  return secret;
+}
+
 function getEncryptionKey(): Buffer {
-  const secret = config.auth.authSecret || 'default-fallback-dev-secret-32-chars!!';
-  return crypto.createHash('sha256').update(secret).digest();
+  return crypto.createHash('sha256').update(getKeyMaterial()).digest();
 }
 
 export function encryptToken(token: string): string {
@@ -66,9 +78,14 @@ export function getCalendarAuthUrl(educatorId: string, customRedirectUri?: strin
   }
 
   const redirectUri = customRedirectUri || config.googleCalendar.redirectUri;
-  const statePayload = Buffer.from(
+  const payloadB64 = Buffer.from(
     JSON.stringify({ educatorId, timestamp: Date.now() }),
   ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getKeyMaterial())
+    .update(payloadB64)
+    .digest('base64url');
+  const statePayload = `${payloadB64}.${sig}`;
 
   const params = new URLSearchParams({
     client_id: clientId,
@@ -81,6 +98,42 @@ export function getCalendarAuthUrl(educatorId: string, customRedirectUri?: strin
   });
 
   return `${AUTH_URL}?${params.toString()}`;
+}
+
+/**
+ * Verifies the HMAC-SHA256 signature and TTL on an OAuth state parameter.
+ */
+export function verifyCalendarOAuthState(
+  state: string,
+  maxAgeMs: number = 10 * 60 * 1000,
+): { educatorId: string; timestamp: number } | null {
+  try {
+    const parts = state.split('.');
+    if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+    const [payloadB64, sig] = parts;
+
+    const expectedSig = crypto
+      .createHmac('sha256', getKeyMaterial())
+      .update(payloadB64)
+      .digest('base64url');
+
+    const sigBuf = Buffer.from(sig, 'utf8');
+    const expBuf = Buffer.from(expectedSig, 'utf8');
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+      return null;
+    }
+
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+    if (typeof parsed?.educatorId !== 'string' || !parsed.educatorId) return null;
+    if (typeof parsed?.timestamp !== 'number' || !Number.isFinite(parsed.timestamp)) return null;
+
+    const age = Date.now() - parsed.timestamp;
+    if (age < 0 || age > maxAgeMs) return null;
+
+    return { educatorId: parsed.educatorId, timestamp: parsed.timestamp };
+  } catch {
+    return null;
+  }
 }
 
 /**

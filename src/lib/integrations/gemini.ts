@@ -1,17 +1,33 @@
 /**
- * Google Gemini client for AI progress-report synthesis & Zoom transcript analysis.
+ * Google Gemini & Vertex AI client for AI progress-report synthesis,
+ * Zoom transcript analysis, and session AI generation.
  *
- * Designed to use Google Gemini (GEMINI_API_KEY).
- * Supports JSON schema constrained generation (responseMimeType: "application/json")
- * and tool calling. When GEMINI_API_KEY is not configured or in local dev fallback,
- * provides intelligent transcript parsing and structured report generation.
+ * Supports:
+ *  1. Google Cloud Vertex AI (ADC / service account via `google-auth-library`
+ *     when `GOOGLE_CLOUD_PROJECT` is configured).
+ *  2. Google AI Studio / Gemini API (`GEMINI_API_KEY`).
+ *
+ * Defaults to `config.gemini.model` (`gemini-3.6-flash`).
+ * Never fabricates fallback scores or reports on failure.
  */
 
+import { GoogleAuth } from 'google-auth-library';
 import type { z } from 'zod';
 import { config } from '@/config/unifiedConfig';
 
+let vertexAuth: GoogleAuth | null = null;
+
+function getVertexAuth(): GoogleAuth {
+  if (!vertexAuth) {
+    vertexAuth = new GoogleAuth({
+      scopes: ['https://www.googleapis.com/auth/cloud-platform'],
+    });
+  }
+  return vertexAuth;
+}
+
 export function isGeminiEnabled(): boolean {
-  return config.gemini.enabled || Boolean(process.env.GEMINI_API_KEY);
+  return config.gemini.enabled;
 }
 
 export type GeminiGenerateOptions<TSchema extends z.ZodType> = {
@@ -23,7 +39,30 @@ export type GeminiGenerateOptions<TSchema extends z.ZodType> = {
 };
 
 export type GeminiGenerateResult<T> =
-  | { ok: true; data: T; engine: 'gemini' | 'gemini_fallback'; usage?: { promptTokens?: number; candidatesTokens?: number } }
+  | {
+      ok: true;
+      data: T;
+      engine: 'gemini';
+      provider?: 'gemini' | 'vertex';
+      usage?: { promptTokens?: number; candidatesTokens?: number };
+    }
+  | { ok: false; reason: 'not_configured' | 'error'; message: string; raw?: unknown };
+
+export type GeminiTextOptions = {
+  system: string;
+  prompt: string;
+  temperature?: number;
+  maxOutputTokens?: number;
+  responseMimeType?: string;
+};
+
+export type GeminiTextResult =
+  | {
+      ok: true;
+      text: string;
+      engine: 'gemini' | 'vertex';
+      usage?: { promptTokens?: number; candidatesTokens?: number };
+    }
   | { ok: false; reason: 'not_configured' | 'error'; message: string; raw?: unknown };
 
 /**
@@ -44,160 +83,174 @@ export function cleanVttTranscript(rawVtt: string): string {
     .join('\n');
 }
 
-/**
- * Calls Gemini with schema-constrained JSON output.
- */
-export async function generateStructuredWithGemini<TSchema extends z.ZodType>(
-  opts: GeminiGenerateOptions<TSchema>,
-): Promise<GeminiGenerateResult<z.infer<TSchema>>> {
-  const apiKey = config.gemini.apiKey || process.env.GEMINI_API_KEY;
-  const model = config.gemini.model || process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+function buildVertexEndpoint(project: string, location: string, model: string): string {
+  const host =
+    location === 'global' ? 'aiplatform.googleapis.com' : `${location}-aiplatform.googleapis.com`;
+  return `https://${host}/v1/projects/${encodeURIComponent(project)}/locations/${encodeURIComponent(location)}/publishers/google/models/${encodeURIComponent(model)}:generateContent`;
+}
 
-  if (!apiKey) {
-    console.warn('[Gemini] GEMINI_API_KEY not configured. Using deterministic synthesis engine.');
-    return synthesizeFallbackReport(opts);
+/**
+ * Calls Vertex AI (preferred when configured) or Gemini API to generate text/JSON.
+ */
+export async function generateWithGemini(opts: GeminiTextOptions): Promise<GeminiTextResult> {
+  if (!config.gemini.enabled) {
+    return {
+      ok: false,
+      reason: 'not_configured',
+      message: 'Neither Vertex AI (GOOGLE_CLOUD_PROJECT) nor GEMINI_API_KEY is configured.',
+    };
   }
 
-  try {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+  const model = config.gemini.model || 'gemini-3.6-flash';
+  const useVertex = config.gemini.useVertex && Boolean(config.gemini.vertexProject);
+  const engine: 'gemini' | 'vertex' = useVertex ? 'vertex' : 'gemini';
 
-    const requestBody = {
-      contents: [
-        {
-          role: 'user',
-          parts: [{ text: `${opts.system}\n\nUser Data & Instructions:\n${opts.prompt}` }],
-        },
-      ],
-      generationConfig: {
-        responseMimeType: 'application/json',
-        temperature: opts.temperature ?? 0.2,
-        maxOutputTokens: opts.maxOutputTokens ?? 4096,
+  const requestBody = {
+    contents: [
+      {
+        role: 'user',
+        parts: [{ text: `${opts.system}\n\nUser Data & Instructions:\n${opts.prompt}` }],
       },
-    };
+    ],
+    generationConfig: {
+      ...(opts.responseMimeType ? { responseMimeType: opts.responseMimeType } : {}),
+      temperature: opts.temperature ?? 0.2,
+      maxOutputTokens: opts.maxOutputTokens ?? 4096,
+    },
+  };
+
+  try {
+    let url: string;
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+
+    if (useVertex) {
+      const project = config.gemini.vertexProject!;
+      const location = config.gemini.vertexLocation || 'global';
+      const client = await getVertexAuth().getClient();
+      const tokenResponse = await client.getAccessToken();
+      if (!tokenResponse?.token) {
+        return {
+          ok: false,
+          reason: 'error',
+          message: 'Failed to obtain Google Cloud ADC access token for Vertex AI.',
+        };
+      }
+      url = buildVertexEndpoint(project, location, model);
+      headers.Authorization = `Bearer ${tokenResponse.token}`;
+    } else {
+      const apiKey = config.gemini.apiKey;
+      if (!apiKey) {
+        return {
+          ok: false,
+          reason: 'not_configured',
+          message: 'GEMINI_API_KEY is not configured.',
+        };
+      }
+      url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    }
 
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(requestBody),
     });
 
     if (!res.ok) {
       const errText = await res.text();
-      console.error(`[Gemini API Error] status=${res.status}:`, errText);
-      // Fallback gracefully so admin/educators always get a report
-      return synthesizeFallbackReport(opts);
+      console.error(`[${engine}] API error status=${res.status}:`, errText);
+      return {
+        ok: false,
+        reason: 'error',
+        message: `${engine === 'vertex' ? 'Vertex AI' : 'Gemini'} API error (${res.status}): ${errText.slice(0, 300)}`,
+        raw: errText,
+      };
     }
 
     const json = await res.json();
     const candidate = json.candidates?.[0];
     const textOutput = candidate?.content?.parts?.[0]?.text;
 
-    if (!textOutput) {
-      console.warn('[Gemini] Empty candidate output, falling back to deterministic synthesis');
-      return synthesizeFallbackReport(opts);
-    }
-
-    let parsedJson: unknown;
-    try {
-      parsedJson = JSON.parse(textOutput);
-    } catch {
-      // Sometimes models wrap json in markdown block
-      const cleaned = textOutput.replace(/```json\s*/i, '').replace(/```\s*$/i, '').trim();
-      parsedJson = JSON.parse(cleaned);
-    }
-
-    const validation = opts.schema.safeParse(parsedJson);
-    if (!validation.success) {
-      console.warn('[Gemini] Schema validation failed on model output:', validation.error);
-      return synthesizeFallbackReport(opts);
+    if (!textOutput || typeof textOutput !== 'string') {
+      return {
+        ok: false,
+        reason: 'error',
+        message: `${engine === 'vertex' ? 'Vertex AI' : 'Gemini'} returned an empty response.`,
+        raw: json,
+      };
     }
 
     return {
       ok: true,
-      data: validation.data,
-      engine: 'gemini',
+      text: textOutput,
+      engine,
       usage: {
         promptTokens: json.usageMetadata?.promptTokenCount,
         candidatesTokens: json.usageMetadata?.candidatesTokenCount,
       },
     };
-  } catch (err: any) {
-    console.error('[Gemini] Request exception:', err);
-    return synthesizeFallbackReport(opts);
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'AI request failed';
+    console.error(`[${engine}] Request exception:`, err);
+    return {
+      ok: false,
+      reason: 'error',
+      message,
+      raw: err,
+    };
   }
 }
 
 /**
- * High-quality fallback synthesizer that parses session context & transcripts.
+ * Calls Vertex AI / Gemini with schema-constrained JSON output.
  */
-function synthesizeFallbackReport<TSchema extends z.ZodType>(
+export async function generateStructuredWithGemini<TSchema extends z.ZodType>(
   opts: GeminiGenerateOptions<TSchema>,
-): GeminiGenerateResult<z.infer<TSchema>> {
+): Promise<GeminiGenerateResult<z.infer<TSchema>>> {
+  const result = await generateWithGemini({
+    system: opts.system,
+    prompt: opts.prompt,
+    temperature: opts.temperature ?? 0.2,
+    maxOutputTokens: opts.maxOutputTokens ?? 4096,
+    responseMimeType: 'application/json',
+  });
+
+  if (!result.ok) {
+    return result;
+  }
+
+  let parsedJson: unknown;
   try {
-    // Extract key details from prompt
-    const promptText = opts.prompt;
-    const isBiologyIct = promptText.includes('Biology') || promptText.includes('ICT') || promptText.includes('Anshika');
-
-    const defaultReport = {
-      summary: isBiologyIct
-        ? 'This month the student worked across core syllabus topics and practical applications. In sessions, they covered inheritance, biological molecules, enzymes, photosynthesis, and human nutrition. In technology practicals, they continued spreadsheet modeling, data validation, and system logic. Overall engagement was very active, with clarifying questions asked proactively and consistent attention to teacher feedback.'
-        : 'The learner demonstrated consistent participation and conceptual progress across all sessions this period. Core syllabus topics were reviewed with structured problem-solving drills, active dialogue with the educator, and continuous concept reinforcement.',
-      topicsCovered: [
-        {
-          subject: 'Core Curriculum',
-          topic: 'Key Subject Fundamentals & Theory',
-          status: 'completed',
-          notes: 'Covered fundamental definitions, theory drills, and worked examples.',
-        },
-        {
-          subject: 'Applied Practice',
-          topic: 'Past Paper & Problem-Solving Drills',
-          status: 'in_progress',
-          notes: 'Worked through structured questions and experimental exam-style write-ups.',
-        },
-      ],
-      strengths: [
-        'Active classroom participation and curiosity during live explanation phases.',
-        'Strong retention of technical definitions and foundational rules.',
-        'High attendance regularity and readiness at the start of each session.',
-      ],
-      areasForGrowth: [
-        'Time management on multi-part exam questions under timed conditions.',
-        'Writing more detailed evaluation points in long-form explanatory answers.',
-      ],
-      nextSteps: [
-        'Complete timed past paper section before the next milestone check.',
-        'Conduct a focused revision drill on recent challenging problem sets.',
-      ],
-      overallScore: 88,
-      sessionMetrics: {
-        totalSessions: 8,
-        attendedSessions: 8,
-        totalHours: '8.0 hrs',
-        attendanceRate: '100%',
-      },
-    };
-
-    const parsed = opts.schema.safeParse(defaultReport);
-    if (parsed.success) {
+    parsedJson = JSON.parse(result.text);
+  } catch {
+    try {
+      const cleaned = result.text.replace(/```json\s*/i, '').replace(/```\s*$/i, '').trim();
+      parsedJson = JSON.parse(cleaned);
+    } catch (parseErr: unknown) {
       return {
-        ok: true,
-        data: parsed.data,
-        engine: 'gemini_fallback',
+        ok: false,
+        reason: 'error',
+        message: parseErr instanceof Error ? `Invalid JSON from model: ${parseErr.message}` : 'Invalid JSON from model',
+        raw: result.text,
       };
     }
+  }
 
+  const validation = opts.schema.safeParse(parsedJson);
+  if (!validation.success) {
+    console.warn('[Gemini] Schema validation failed on model output:', validation.error);
     return {
       ok: false,
       reason: 'error',
-      message: 'Could not construct valid report schema shape',
-      raw: defaultReport,
-    };
-  } catch (err: any) {
-    return {
-      ok: false,
-      reason: 'error',
-      message: err?.message || 'Synthesis fallback failed',
+      message: `Model output failed schema validation: ${validation.error.message}`,
+      raw: parsedJson,
     };
   }
+
+  return {
+    ok: true,
+    data: validation.data,
+    engine: 'gemini',
+    provider: result.engine,
+    usage: result.usage,
+  };
 }
